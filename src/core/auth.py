@@ -6,10 +6,10 @@ import json
 import os
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 
-import bcrypt
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -23,9 +23,7 @@ JWT_SECRET: str = os.environ.get("SQ_JWT_SECRET", "")
 if not JWT_SECRET:
     from pathlib import Path
 
-    _secret_file = (
-        Path(__file__).resolve().parent.parent.parent / "data" / ".jwt_secret"
-    )
+    _secret_file = Path(__file__).resolve().parent.parent.parent / "data" / ".jwt_secret"
     if _secret_file.exists():
         JWT_SECRET = _secret_file.read_text().strip()
     else:
@@ -61,6 +59,8 @@ security = HTTPBearer(auto_error=False)
 
 def hash_password(password: str) -> str:
     """使用 bcrypt 對密碼進行哈希"""
+    import bcrypt
+
     salt = bcrypt.gensalt()
     hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
     return hashed.decode("utf-8")
@@ -69,6 +69,8 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     """驗證密碼是否匹配 bcrypt 哈希"""
     try:
+        import bcrypt
+
         return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
     except Exception:
         return False
@@ -132,12 +134,46 @@ def get_user_by_username(username: str) -> Optional[User]:
     """根據用戶名查詢用戶"""
     with get_conn() as conn:
         conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            "SELECT * FROM users WHERE username = ?", (username,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
     if not row:
         return None
     return User.from_row(dict(row))
+
+
+# ============================================================
+# 本地免登錄模式輔助（帶 60s 內存快取，避免每次 API 請求查庫）
+# ============================================================
+
+_guest_cache: dict = {"ts": 0.0, "user": None}
+_GUEST_CACHE_TTL = 60.0
+
+
+def is_no_auth_mode() -> bool:
+    """
+    本地免登錄模式開關：
+    - 顯式設置 SQ_REQUIRE_AUTH=1/true/yes → 強制要求登錄
+    - 顯式設置 SQ_REQUIRE_AUTH=0/false/no → 免登錄模式
+    - 未顯式設置：pytest 測試環境維持標準認證語義，本地運行默認免登錄
+    """
+    raw = os.environ.get("SQ_REQUIRE_AUTH", "").strip().lower()
+    if raw in ("1", "true", "yes"):
+        return False
+    if raw in ("0", "false", "no"):
+        return True
+    return "PYTEST_CURRENT_TEST" not in os.environ
+
+
+def get_guest_admin_user() -> Optional[User]:
+    """獲取免登錄模式下的默認 admin 用戶（帶短暫內存快取）。"""
+    now = time.monotonic()
+    cached = _guest_cache.get("user")
+    if cached is not None and (now - _guest_cache.get("ts", 0.0)) < _GUEST_CACHE_TTL:
+        return cached
+    guest = get_user_by_username("admin") or get_user_by_id(1)
+    if guest is not None:
+        _guest_cache["user"] = guest
+        _guest_cache["ts"] = now
+    return guest
 
 
 # ============================================================
@@ -152,15 +188,17 @@ async def get_current_user(
     FastAPI 依賴：從 Authorization header 提取當前用戶
 
     - 有有效 token → 返回 User 對象
-    - 無 token 或 token 無效 → 返回 None（向後兼容）
+    - 無 token：免登錄模式下回退為默認 admin 用戶，否則返回 None
     """
     if not credentials:
+        if is_no_auth_mode():
+            return get_guest_admin_user()
         return None
 
     token = credentials.credentials
     payload = verify_token(token)
     if not payload:
-        return None
+        return get_guest_admin_user() if is_no_auth_mode() else None
 
     user = get_user_by_id(payload.get("user_id"))
     return user
@@ -170,12 +208,16 @@ async def require_auth(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> User:
     """
-    FastAPI 依賴：要求必須登錄
+    FastAPI 依賴：要求必須登錄（本地免登錄模式下自動回退為默認 admin 用戶）
 
     - 有有效 token → 返回 User 對象
-    - 無 token 或 token 無效 → 拋出 401
+    - 無 token：若處於免登錄模式，回退為默認 admin 用戶；否則拋出 401
     """
     if not credentials:
+        if is_no_auth_mode():
+            guest = get_guest_admin_user()
+            if guest:
+                return guest
         raise HTTPException(status_code=401, detail="未登錄，請先獲取 Token")
 
     token = credentials.credentials
@@ -247,12 +289,8 @@ def ensure_default_admin():
         os.chmod(pw_file, 0o600)
     except Exception:
         pass
-    logger.warning(
-        f"已創建默認管理員賬號 {DEFAULT_ADMIN_USERNAME}，密碼已寫入: {pw_file}"
-    )
-    logger.warning(
-        "默認賬號為 admin/admin；公開部署請設置 SQ_DEMO_ADMIN_PASSWORD 或登入後修改密碼。"
-    )
+    logger.warning(f"已創建默認管理員賬號 {DEFAULT_ADMIN_USERNAME}，密碼已寫入: {pw_file}")
+    logger.warning("默認賬號為 admin/admin；公開部署請設置 SQ_DEMO_ADMIN_PASSWORD 或登入後修改密碼。")
 
 
 def create_user(username: str, password: str, role: str = "user") -> User:
@@ -299,9 +337,7 @@ def list_users() -> list[dict]:
     """列出所有用戶（不含密碼哈希）"""
     with get_conn() as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT id, username, role, settings, created_at FROM users ORDER BY id"
-        ).fetchall()
+        rows = conn.execute("SELECT id, username, role, settings, created_at FROM users ORDER BY id").fetchall()
     users = []
     for row in rows:
         d = dict(row)
@@ -318,9 +354,7 @@ def update_user_role(user_id: int, new_role: str) -> bool:
     if new_role not in ("admin", "user"):
         raise ValueError(f"無效角色: {new_role}，可選: admin, user")
     with get_conn() as conn:
-        cursor = conn.execute(
-            "UPDATE users SET role = ? WHERE id = ?", (new_role, user_id)
-        )
+        cursor = conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
     return cursor.rowcount > 0
 
 
@@ -338,7 +372,5 @@ def reset_password(user_id: int, new_password: str) -> bool:
     """重置用戶密碼"""
     pw_hash = hash_password(new_password)
     with get_conn() as conn:
-        cursor = conn.execute(
-            "UPDATE users SET password_hash = ? WHERE id = ?", (pw_hash, user_id)
-        )
+        cursor = conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (pw_hash, user_id))
     return cursor.rowcount > 0

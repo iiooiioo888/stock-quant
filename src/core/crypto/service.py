@@ -12,22 +12,16 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
-
-import numpy as np
+from typing import TYPE_CHECKING, Optional
 
 from src.config import settings
-from src.core.crypto.alerts import CryptoAlertEngine
-from src.core.crypto.client import (
-    download_crypto_kline,
-    get_crypto_realtime,
-    get_crypto_symbols,
-)
-from src.core.crypto.indicators import compute_all_crypto_indicators
-from src.core.crypto.microstructure import CryptoMicrostructureAnalyzer
-from src.core.crypto.stream_manager import CryptoStreamManager
-from src.core.crypto.ws_client import BinanceStreamClient
 from src.utils.logger import logger
+
+if TYPE_CHECKING:
+    from src.core.crypto.alerts import CryptoAlertEngine
+    from src.core.crypto.microstructure import CryptoMicrostructureAnalyzer
+    from src.core.crypto.stream_manager import CryptoStreamManager
+    from src.core.crypto.ws_client import BinanceStreamClient
 
 _service_instance: Optional["CryptoService"] = None
 
@@ -60,7 +54,12 @@ class CryptoService:
         if self._initialized:
             return
 
+        from src.core.crypto.microstructure import CryptoMicrostructureAnalyzer
+
         if settings.crypto_ws_enabled:
+            from src.core.crypto.stream_manager import CryptoStreamManager
+            from src.core.crypto.ws_client import BinanceStreamClient
+
             self._stream_manager = CryptoStreamManager(
                 trade_window_size=settings.crypto_ws_trade_window_size,
                 large_order_multiplier=settings.crypto_micro_large_order_multiplier,
@@ -76,6 +75,8 @@ class CryptoService:
             self._ws_client.on_depth(self._stream_manager.on_depth)
 
         if settings.crypto_alerts_enabled:
+            from src.core.crypto.alerts import CryptoAlertEngine
+
             self._alert_engine = CryptoAlertEngine(
                 rsi_overbought=settings.crypto_alert_rsi_overbought,
                 rsi_oversold=settings.crypto_alert_rsi_oversold,
@@ -114,9 +115,7 @@ class CryptoService:
             )
 
         await self._ws_client.connect()
-        logger.info(
-            f"[CryptoService] WS 已啟動，訂閱 {len(settings.crypto_watchlist)} 個交易對"
-        )
+        logger.info(f"[CryptoService] WS 已啟動，訂閱 {len(settings.crypto_watchlist)} 個交易對")
 
     async def stop_ws(self):
         """停止 WebSocket 連接。"""
@@ -127,6 +126,8 @@ class CryptoService:
 
     def list_symbols(self) -> dict:
         self._ensure_enabled()
+        from src.core.crypto.client import get_crypto_symbols
+
         return get_crypto_symbols()
 
     def get_watchlist(self) -> list[str]:
@@ -139,6 +140,7 @@ class CryptoService:
         """
         self._ensure_enabled()
         self._ensure_ws_components()
+        from src.core.crypto.client import get_crypto_realtime, get_crypto_symbols
 
         sym_list = symbols or list(settings.crypto_watchlist)
         results = []
@@ -168,6 +170,8 @@ class CryptoService:
     def get_realtime_one(self, symbol: str) -> dict:
         self._ensure_enabled()
         self._ensure_ws_components()
+        from src.core.crypto.client import get_crypto_realtime
+
         sym = symbol.upper().replace("-", "").replace("/", "")
 
         # WS 優先
@@ -197,6 +201,8 @@ class CryptoService:
                 return {"symbol": sym, "klines": [kl], "total": 1, "source": "ws"}
 
         # 降級 REST
+        from src.core.crypto.client import download_crypto_kline
+
         start = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
         try:
             df = download_crypto_kline(symbol=sym, interval=interval, start_date=start)
@@ -227,6 +233,11 @@ class CryptoService:
 
         # 獲取歷史 K 線
         from datetime import datetime, timedelta
+
+        import numpy as np
+
+        from src.core.crypto.client import download_crypto_kline
+        from src.core.crypto.indicators import compute_all_crypto_indicators
 
         start = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
@@ -393,9 +404,7 @@ class CryptoService:
         added = []
 
         for sym in symbols:
-            new = self._ws_client.add_subscription(
-                sym, stream_types=stream_types, kline_intervals=kline_intervals
-            )
+            new = self._ws_client.add_subscription(sym, stream_types=stream_types, kline_intervals=kline_intervals)
             added.extend(new)
 
             # 創建默認告警規則

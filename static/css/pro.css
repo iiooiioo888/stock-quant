@@ -294,7 +294,7 @@ select{cursor:pointer;appearance:none;background-image:url("data:image/svg+xml,%
 .mf{display:flex;justify-content:flex-end;gap:8px;padding:14px 18px;border-top:1px solid var(--bd)}
 
 /* ── CMD ── */
-.cmd-ov{display:none;pointer-events:none;position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);z-index:600;align-items:flex-start;justify-content:center;padding-top:16vh}
+.cmd-ov{display:none;pointer-events:none;position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);z-index:700;align-items:flex-start;justify-content:center;padding-top:16vh}
 .cmd-ov.show{display:flex;pointer-events:auto}
 .cmd-box{background:var(--bg1);border:1px solid var(--bf);border-radius:var(--rll);width:480px;max-width:90vw;box-shadow:0 16px 64px rgba(0,0,0,.6);animation:mi .16s cubic-bezier(.22,1,.36,1);overflow:hidden}
 .cmd-row{display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--bd);gap:10px}
@@ -1487,14 +1487,14 @@ body.assets-drawer-open .assets-drawer{
 .tk-pending-title{font-weight:600;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tk-pending-sub{font-size:.6rem;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tk-pending-actions{display:flex;gap:4px;flex-shrink:0}
-.task-modal-root{position:fixed;inset:0;z-index:600;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55);backdrop-filter:blur(4px)}
+.task-modal-root{position:fixed;inset:0;z-index:550;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55);backdrop-filter:blur(4px)}
 .task-modal-root:empty{display:none}
 .task-modal-root .modal{background:var(--bg1);border:1px solid var(--bf);border-radius:var(--rll);width:min(720px,96vw);max-height:85vh;overflow-y:auto;box-shadow:0 16px 48px rgba(0,0,0,.55)}
 .task-modal-root .modal-c{padding:16px 18px}
 .badge-pending{background:rgba(148,163,184,.12);color:var(--t3)}
 .badge-running{background:rgba(56,189,248,.12);color:var(--bl)}
-.badge-completed,.badge-success{background:rgba(52,211,153,.12);color:var(--quote-up)}
-.badge-failed{background:rgba(248,113,113,.12);color:var(--quote-down)}
+.badge-completed,.badge-success{background:rgba(52,211,153,.12);color:var(--gn)}
+.badge-failed{background:rgba(248,113,113,.12);color:var(--rd)}
 .badge-cancelled{background:rgba(148,163,184,.1);color:var(--t3)}
 .badge-retrying{background:rgba(167,139,250,.12);color:#a78bfa}
 @keyframes taskShimmer{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}

@@ -2,8 +2,6 @@
 
 from datetime import datetime
 
-import numpy as np
-
 from src.cli.helpers import (
     DEFAULT_ALLOCATIONS,
     add_alloc_arg,
@@ -23,7 +21,7 @@ def cmd_config(args):
     if args.config_action == "show":
         print(settings.summary())
         if args.verbose:
-            print(f"\n{'='*60}")
+            print(f"\n{'=' * 60}")
             print("策略參數:")
             for name, params in sorted(settings.strategy_params.items()):
                 params_str = ", ".join(f"{k}={v}" for k, v in params.items())
@@ -68,9 +66,9 @@ def cmd_config(args):
                 errors.append(f"Redis 連接失敗: {e}")
 
         # 輸出
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print("配置驗證結果")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
         if errors:
             for e in errors:
                 print(f"  ❌ {e}")
@@ -84,15 +82,31 @@ def cmd_config(args):
 
 def cmd_serve(args):
     """啟動 Web 服務"""
+    import os
+
     import uvicorn
 
     from src.config import settings
+
+    env_workers = os.environ.get("SQ_WEB_WORKERS", "").strip()
+    explicit_workers = args.workers or (int(env_workers) if env_workers.isdigit() else None)
+
+    if args.reload:
+        effective_workers = None
+    elif explicit_workers is not None:
+        effective_workers = explicit_workers if explicit_workers > 1 else None
+    elif os.name == "nt" or not settings.redis_enabled:
+        # Windows spawn 模式多進程冷啟動極慢（4 workers 會啟動 5 個 Python 進程重複載入 1500+ 模組），
+        # 且未啟用 Redis 時多進程會導致進程內存任務佇列、快取與排程器分裂。
+        effective_workers = None
+    else:
+        effective_workers = settings.web_workers if settings.web_workers > 1 else None
 
     uvicorn.run(
         "src.api.app:app",
         host=args.host or settings.web_host,
         port=args.port or settings.web_port,
-        workers=args.workers or settings.web_workers,
+        workers=effective_workers,
         reload=args.reload,
         log_level="info",
     )
@@ -131,10 +145,7 @@ def cmd_seed(args):
     if dl.get("skipped"):
         print("日 K：已存在，跳過（可加 --force）")
     else:
-        print(
-            f"日 K：{dl.get('ok', 0)}/{result.get('codes_planned', 0)} 檔，"
-            f"共 {dl.get('total_records', 0)} 條"
-        )
+        print(f"日 K：{dl.get('ok', 0)}/{result.get('codes_planned', 0)} 檔，共 {dl.get('total_records', 0)} 條")
     if result.get("catalog_rows") is not None:
         print(f"股票庫目錄：+{result['catalog_rows']} 條")
     if result.get("realtime_rows"):
@@ -151,25 +162,22 @@ def cmd_monitor(args):
     """實時盯盤"""
     import time
     from datetime import datetime
+
     from src.config import settings
-    from src.core.realtime import fetch_realtime
     from src.core.alerts import AlertEngine
+    from src.core.realtime import fetch_realtime
 
     ensure_db()
     engine = AlertEngine()
     codes = settings.watchlist
 
-    print(
-        f"盯盤啟動: {', '.join(codes)} | 間隔 {settings.poll_interval_sec}s | Ctrl+C 停止"
-    )
+    print(f"盯盤啟動: {', '.join(codes)} | 間隔 {settings.poll_interval_sec}s | Ctrl+C 停止")
 
     try:
         while True:
             now = datetime.now()
             if not is_a_share_trading_now(now):
-                print(
-                    f"\r⏳ {now.strftime('%H:%M:%S')} 非交易時段...", end="", flush=True
-                )
+                print(f"\r⏳ {now.strftime('%H:%M:%S')} 非交易時段...", end="", flush=True)
                 time.sleep(30)
                 continue
 
@@ -181,9 +189,7 @@ def cmd_monitor(args):
                     for _, row in df.iterrows():
                         chg = row.get("change_pct", 0)
                         icon = "🔴" if chg > 0 else "🟢" if chg < 0 else "  "
-                        print(
-                            f"  {row['code']} {row['price']:>8.2f} {icon}{chg:>+.2f}%"
-                        )
+                        print(f"  {row['code']} {row['price']:>8.2f} {icon}{chg:>+.2f}%")
             except Exception as e:
                 print(f"\n⚠ {e}")
 
@@ -195,22 +201,22 @@ def cmd_monitor(args):
 def cmd_scheduler(args):
     """定時任務管理 (APScheduler)"""
     from src.core.scheduler import (
+        _DISABLE_BY_ID,
+        disable_job,
+        enable_job,
         get_catalog,
         list_jobs,
-        setup_from_settings,
         run_job_now,
-        enable_job,
-        disable_job,
-        _DISABLE_BY_ID,
+        setup_from_settings,
     )
 
     action = args.scheduler_action
     if action == "list":
         catalog = get_catalog()
         jobs = list_jobs()
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print("定時任務目錄")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
         for c in catalog:
             mark = "✅" if c["enabled"] else "○"
             print(f"  {mark} {c['id']:<22} {c['name']}")
@@ -231,9 +237,7 @@ def cmd_scheduler(args):
 
     elif action == "run":
         if not args.job_id:
-            print(
-                "❌ 請指定任務 ID，例如: python main.py scheduler run incremental_update"
-            )
+            print("❌ 請指定任務 ID，例如: python main.py scheduler run incremental_update")
             return
         print(f"⏳ 執行任務: {args.job_id} ...")
         run_job_now(args.job_id)
@@ -262,9 +266,9 @@ def cmd_scheduler(args):
 
 def cmd_stock_universe(args):
     from src.core.stock_universe import (
-        sync_stock_universe,
         get_universe_stats,
         query_stock_universe,
+        sync_stock_universe,
     )
 
     action = getattr(args, "universe_action", None)
@@ -292,9 +296,6 @@ def cmd_stock_universe(args):
         print(f"共 {total} 條，顯示前 {len(rows)} 條：")
         for r in rows:
             mv = r.get("total_mv") or 0
-            print(
-                f"  #{r.get('rank_mv')} {r.get('code')} {r.get('name')} "
-                f"[{r.get('market')}] 市值(億): {mv:.2f}"
-            )
+            print(f"  #{r.get('rank_mv')} {r.get('code')} {r.get('name')} [{r.get('market')}] 市值(億): {mv:.2f}")
     else:
         print("用法: python main.py stock-universe {sync|stats|list}")

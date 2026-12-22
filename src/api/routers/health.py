@@ -1,15 +1,14 @@
 """健康檢查 API 路由"""
 
-import time
 import shutil
+import time
 
 from fastapi import APIRouter, Response
 from starlette.concurrency import run_in_threadpool
 
+from src.api import state
 from src.config import settings
 from src.core.db import get_db_stats
-from src.api import state
-from src.core.data_sources import health_check as data_sources_health_check
 from src.utils.logger import logger
 
 router = APIRouter(tags=["health"])
@@ -107,14 +106,10 @@ async def health_detailed():
         sop_payload = build_health_sop_payload(snapshot=snap)
         result["pipeline_metrics"] = sop_payload.get("pipeline_metrics")
         result["index_audit"] = snap.get("index_audit")
-        if isinstance(result["index_audit"], dict) and not result["index_audit"].get(
-            "ok"
-        ):
+        if isinstance(result["index_audit"], dict) and not result["index_audit"].get("ok"):
             result["status"] = "degraded"
         result["sop"] = sop_payload.get("sop")
-        if (result.get("sop") or {}).get("verdict") == "critical" and result[
-            "status"
-        ] == "ok":
+        if (result.get("sop") or {}).get("verdict") == "critical" and result["status"] == "ok":
             result["status"] = "degraded"
         ds = snap.get("data_sources")
         if isinstance(ds, dict) and ds.get("degraded_categories"):
@@ -161,9 +156,7 @@ async def health_detailed():
         # maxrss 單位：Linux 是 KB，macOS 是 bytes
         import sys
 
-        maxrss_kb = (
-            usage.ru_maxrss if sys.platform == "linux" else usage.ru_maxrss / 1024
-        )
+        maxrss_kb = usage.ru_maxrss if sys.platform == "linux" else usage.ru_maxrss / 1024
         result["memory"] = {
             "max_rss_mb": round(maxrss_kb / 1024, 2),
         }
@@ -177,9 +170,7 @@ async def health_detailed():
             result["memory"]["vms_mb"] = round(mem_info.vms / (1024**2), 2)
             sys_mem = psutil.virtual_memory()
             result["memory"]["system_total_gb"] = round(sys_mem.total / (1024**3), 2)
-            result["memory"]["system_available_gb"] = round(
-                sys_mem.available / (1024**3), 2
-            )
+            result["memory"]["system_available_gb"] = round(sys_mem.available / (1024**3), 2)
             result["memory"]["system_usage_pct"] = sys_mem.percent
         except ImportError:
             pass
@@ -207,6 +198,8 @@ async def data_sources_health():
     - 前端顯示數據源狀態儀表板
     """
     try:
+        from src.core.data_sources import health_check as data_sources_health_check
+
         health = data_sources_health_check()
         overall_status = "ok"
         degraded_categories = []

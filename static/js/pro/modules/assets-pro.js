@@ -982,6 +982,9 @@
         ],
       });
     } else if (mode === 'candle') {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const upColor = rootStyle.getPropertyValue('--quote-up').trim() || '#f87171';
+      const downColor = rootStyle.getPropertyValue('--quote-down').trim() || '#34d399';
       state.chartInst.setOption({
         backgroundColor: 'transparent',
         grid: { left: 52, right: 16, top: 20, bottom: 40 },
@@ -991,7 +994,7 @@
         series: [{
           type: 'candlestick',
           data: ohlc,
-          itemStyle: { color: '#f87171', color0: '#34d399', borderColor: '#f87171', borderColor0: '#34d399' },
+          itemStyle: { color: upColor, color0: downColor, borderColor: upColor, borderColor0: downColor },
         }],
       });
     } else {

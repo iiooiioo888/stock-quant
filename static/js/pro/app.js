@@ -112,12 +112,10 @@
       const conn = document.getElementById('conn-status');
       const connFooter = document.getElementById('conn-status-footer');
       const _setConn = (txt) => { if (conn) conn.textContent = txt; if (connFooter) connFooter.textContent = txt; };
-      if (!token) {
-        _setConn('未登錄');
-        return;
-      }
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`;
+      const wsUrl = token
+        ? `${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`
+        : `${proto}//${location.host}/ws`;
       let ws;
       try {
         ws = new WebSocket(wsUrl);

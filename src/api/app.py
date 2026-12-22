@@ -2,64 +2,63 @@
 FastAPI 應用 — Web API + 靜態前端 + WebSocket 實時推送
 """
 
+import json
 import os
 import time
-import json
-from pathlib import Path
-from datetime import datetime
 from contextlib import asynccontextmanager
-
+from datetime import datetime
+from pathlib import Path
 
 from fastapi import (
+    Depends,
     FastAPI,
-    WebSocket,
-    WebSocketDisconnect,
+    File,
     HTTPException,
     Query,
-    UploadFile,
-    File,
-    Depends,
     Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
 
+from src.api import state
+from src.api.constants import STOCK_NAMES
+from src.api.demo import seed_demo_data
+from src.api.errors import api_error_response, register_exception_handlers
+from src.api.portfolio_dispatch import dispatch_portfolio_async
+from src.api.routers.alerts import router as alerts_router
+from src.api.routers.assets import router as assets_router
+from src.api.routers.auth import router as auth_router
+from src.api.routers.backtest import router as backtest_router
+from src.api.routers.billing import router as billing_router
+from src.api.routers.crypto import router as crypto_router
+from src.api.routers.dashboard_market import router as dashboard_market_router
+from src.api.routers.data_center import router as data_center_router
+from src.api.routers.external_check import router as external_check_router
+from src.api.routers.factors import router as factors_router
+from src.api.routers.health import router as health_router
+from src.api.routers.indicators import router as indicators_router
+from src.api.routers.indices import router as indices_router
+from src.api.routers.llm import router as llm_router
+from src.api.routers.ml_strategy import router as ml_strategy_router
+from src.api.routers.portfolio_settlement import router as portfolio_settlement_router
+from src.api.routers.stocks import router as stocks_router
+from src.api.routers.stream import router as stream_router
+from src.api.routers.stress import router as stress_router
+from src.api.routers.target_search import router as target_search_router
+from src.api.routers.tasks import router as tasks_router
+from src.api.routers.user_allocation import router as user_allocation_router
+from src.api.ws import router as ws_router
+from src.api.ws import ws_realtime_push
 from src.config import settings
-from src.core.db import init_db, get_db_stats, get_alert_logs, get_conn
-from src.core.auth import require_auth, require_admin, get_current_user
+from src.core.auth import get_current_user, require_admin, require_auth
+from src.core.db import get_alert_logs, get_conn, get_db_stats, init_db
 from src.core.entitlements import gate_portfolio_task
 from src.models.user import User
 from src.utils.logger import logger
-
-from src.api.constants import STOCK_NAMES
-from src.api.demo import seed_demo_data
-from src.api import state
-from src.api.routers.health import router as health_router
-from src.api.routers.tasks import router as tasks_router
-from src.api.routers.indices import router as indices_router
-from src.api.routers.assets import router as assets_router
-from src.api.routers.dashboard_market import router as dashboard_market_router
-from src.api.routers.auth import router as auth_router
-from src.api.routers.stocks import router as stocks_router
-from src.api.routers.backtest import router as backtest_router
-from src.api.routers.target_search import router as target_search_router
-from src.api.routers.alerts import router as alerts_router
-from src.api.routers.data_center import router as data_center_router
-from src.api.routers.crypto import router as crypto_router
-from src.api.routers.external_check import router as external_check_router
-from src.api.routers.llm import router as llm_router
-from src.api.routers.portfolio_settlement import router as portfolio_settlement_router
-from src.api.routers.user_allocation import router as user_allocation_router
-from src.api.routers.billing import router as billing_router
-from src.api.routers.stream import router as stream_router
-from src.api.routers.indicators import router as indicators_router
-from src.api.routers.factors import router as factors_router
-from src.api.routers.ml_strategy import router as ml_strategy_router
-from src.api.routers.stress import router as stress_router
-from src.api.errors import register_exception_handlers, api_error_response
-from src.api.portfolio_dispatch import dispatch_portfolio_async
-from src.api.ws import router as ws_router, ws_realtime_push
 
 # 啟動時間
 
@@ -110,13 +109,9 @@ async def lifespan(app: FastAPI):
 
         user_strategies = list_user_strategies()
         if user_strategies:
-            logger.info(
-                f"📋 已加載 {len(user_strategies)} 個用戶策略: {[s['name'] for s in user_strategies]}"
-            )
+            logger.info(f"📋 已加載 {len(user_strategies)} 個用戶策略: {[s['name'] for s in user_strategies]}")
         else:
-            logger.info(
-                "📋 用戶策略目錄為空（運行 `python main.py strategy create <名稱>` 創建）"
-            )
+            logger.info("📋 用戶策略目錄為空（運行 `python main.py strategy create <名稱>` 創建）")
     except Exception as e:
         logger.debug(f"用戶策略發現跳過: {e}")
 
@@ -137,22 +132,18 @@ async def lifespan(app: FastAPI):
         logger.debug(f"調度器啟動跳過: {e}")
 
     # 安全摘要
-    _ws_auth = (
-        "✅ 已啟用"
-        if settings.effective_ws_auth_required
-        else "⚠️ 已關閉（演示/開發模式）"
-    )
+    _ws_auth = "✅ 已啟用" if settings.effective_ws_auth_required else "⚠️ 已關閉（演示/開發模式）"
     _jwt_ok = "✅ 已配置" if settings.jwt_secret else "⚠️ 未配置（自動生成）"
-    logger.info(
-        f"🔒 安全摘要: WS認證={_ws_auth} | JWT={_jwt_ok} | CORS={settings.cors_origins[:50]}"
-    )
+    logger.info(f"🔒 安全摘要: WS認證={_ws_auth} | JWT={_jwt_ok} | CORS={settings.cors_origins[:50]}")
     settings.log_demo_security_warnings(logger)
 
     # 啟動 WebSocket 後台推送
     import asyncio
+
+    from src.api.sse import set_event_loop as set_sse_loop
+    from src.api.sse import sync_publish as sse_publish
     from src.api.ws import set_event_loop, sync_broadcast, ws_realtime_push
-    from src.api.sse import set_event_loop as set_sse_loop, sync_publish as sse_publish
-    from src.core.task_manager import register_ws_broadcaster, register_task_broadcaster
+    from src.core.task_manager import register_task_broadcaster, register_ws_broadcaster
 
     set_event_loop(asyncio.get_running_loop())
     set_sse_loop(asyncio.get_running_loop())
@@ -170,9 +161,7 @@ async def lifespan(app: FastAPI):
                 raise
             except Exception as e:
                 consecutive_failures += 1
-                logger.warning(
-                    f"WebSocket 推送任務異常（{consecutive_failures}/{max_failures}）: {e}"
-                )
+                logger.warning(f"WebSocket 推送任務異常（{consecutive_failures}/{max_failures}）: {e}")
                 await asyncio.sleep(min(5 * consecutive_failures, 30))
         logger.error(f"WebSocket 推送任務連續失敗 {max_failures} 次，已停止重啟")
 
@@ -180,10 +169,10 @@ async def lifespan(app: FastAPI):
 
     try:
         from src.core.task_manager import (
+            apply_task_capacity_on_startup,
             load_recent_tasks_from_db,
             recover_stale_tasks_on_startup,
             start_task_watchdog,
-            apply_task_capacity_on_startup,
         )
 
         apply_task_capacity_on_startup()
@@ -196,6 +185,7 @@ async def lifespan(app: FastAPI):
     if settings.cache_warmup_on_startup:
         try:
             import asyncio
+
             from src.core.cache_warmup import warmup_cache_async
 
             asyncio.create_task(warmup_cache_async())
@@ -258,17 +248,11 @@ app.include_router(ml_strategy_router)
 app.include_router(stress_router)
 
 # CORS
-_cors_origins = (
-    settings.cors_origins.split(",")
-    if settings.cors_origins
-    else ["http://localhost:8000"]
-)
+_cors_origins = settings.cors_origins.split(",") if settings.cors_origins else ["http://localhost:8000"]
 
 # 安全檢查：非 debug 模式下，CORS 包含 localhost 時警告
 if not settings.debug:
-    _localhost_origins = [
-        o for o in _cors_origins if "localhost" in o or "127.0.0.1" in o
-    ]
+    _localhost_origins = [o for o in _cors_origins if "localhost" in o or "127.0.0.1" in o]
     if _localhost_origins and len(_localhost_origins) == len(_cors_origins):
         logger.warning(
             "⚠️  CORS 僅允許 localhost！雲端部署請設置 SQ_CORS_ORIGINS 環境變量為實際域名，"
@@ -315,9 +299,7 @@ async def api_timing_middleware(request: Request, call_next):
     try:
         from src.utils.metrics import observe_request
 
-        observe_request(
-            request.method, path, response.status_code, (time.perf_counter() - t0)
-        )
+        observe_request(request.method, path, response.status_code, (time.perf_counter() - t0))
     except Exception:
         pass
     return response
@@ -448,17 +430,24 @@ async def admin_controls_middleware(request: Request, call_next):
     if not scope:
         return await call_next(request)
 
-    # 取得 user（可選）：若無 token → 視為非 admin
+    # 取得 user（可選）：若無 token → 免登錄模式下視為默認 admin，否則視為非 admin
     user = None
     try:
+        from src.core.auth import (
+            get_guest_admin_user,
+            get_user_by_id,
+            is_no_auth_mode,
+            verify_token,
+        )
+
         auth = request.headers.get("Authorization") or ""
         if auth.lower().startswith("bearer "):
             token = auth.split(" ", 1)[1].strip()
-            from src.core.auth import verify_token, get_user_by_id
-
             payload = verify_token(token)
             if payload:
                 user = get_user_by_id(payload.get("user_id"))
+        if user is None and is_no_auth_mode():
+            user = get_guest_admin_user()
     except Exception:
         user = None
 
@@ -466,9 +455,7 @@ async def admin_controls_middleware(request: Request, call_next):
         from src.core.admin_controls import is_allowed
 
         if not is_allowed(scope, action, user=user):
-            return api_error_response(
-                request, 403, "此功能已被管理員關閉（僅管理員可用）"
-            )
+            return api_error_response(request, 403, "此功能已被管理員關閉（僅管理員可用）")
     except Exception:
         # 保守策略：控制開關異常時不阻擋
         pass
@@ -512,9 +499,7 @@ async def rate_limit_middleware(request: Request, call_next):
         return await call_next(request)
 
     client_ip = request.client.host if request.client else "unknown"
-    is_auth = path.startswith("/api/auth/login") or path.startswith(
-        "/api/auth/register"
-    )
+    is_auth = path.startswith("/api/auth/login") or path.startswith("/api/auth/register")
     limit = _auth_rate_limit if is_auth else _rate_limit_per_minute
     namespace = "auth" if is_auth else ""
     allowed, retry_after = check_rate_limit(client_ip, limit, namespace=namespace)
@@ -590,9 +575,7 @@ _AUTH_WRITE_PROTECTED_PREFIX = (
 
 
 def _auth_read_allowed(path: str) -> bool:
-    return path in AUTH_WHITELIST_EXACT or any(
-        path.startswith(prefix) for prefix in AUTH_WHITELIST_PREFIX
-    )
+    return path in AUTH_WHITELIST_EXACT or any(path.startswith(prefix) for prefix in AUTH_WHITELIST_PREFIX)
 
 
 def _auth_write_requires_login(path: str, method: str) -> bool:
@@ -603,12 +586,8 @@ def _auth_write_requires_login(path: str, method: str) -> bool:
     if path.startswith("/api/auth/login") or path.startswith("/api/auth/register"):
         return False
     # 本地 debug / 非公開演示：回測/優化/組合允許匿名提交
-    if (
-        settings.debug or settings.demo_mode
-    ) and not settings.is_public_demo_deployment():
-        if path.startswith(
-            ("/api/backtest", "/api/optimize", "/api/auto-optimize", "/api/portfolio")
-        ):
+    if (settings.debug or settings.demo_mode) and not settings.is_public_demo_deployment():
+        if path.startswith(("/api/backtest", "/api/optimize", "/api/auto-optimize", "/api/portfolio")):
             return False
     if _auth_read_allowed(path):
         return any(path.startswith(prefix) for prefix in _AUTH_WRITE_PROTECTED_PREFIX)
@@ -628,30 +607,33 @@ async def auth_middleware(request: Request, call_next):
     path = request.url.path
     method = request.method.upper()
 
-    needs_auth = path.startswith("/api/") and (
-        not _auth_read_allowed(path) or _auth_write_requires_login(path, method)
-    )
+    needs_auth = path.startswith("/api/") and (not _auth_read_allowed(path) or _auth_write_requires_login(path, method))
 
     if needs_auth:
+        from src.core.auth import (
+            get_guest_admin_user,
+            get_user_by_id,
+            is_no_auth_mode,
+            verify_token,
+        )
+
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             token = auth_header[7:]
-            from src.core.auth import verify_token, get_user_by_id
-
             payload = verify_token(token)
             if payload:
                 user = get_user_by_id(payload.get("user_id"))
                 request.state.user = user
+            elif is_no_auth_mode():
+                request.state.user = get_guest_admin_user()
             else:
                 # Token 無效
-                return api_error_response(
-                    request, 401, "Token 無效或已過期，請重新登錄"
-                )
+                return api_error_response(request, 401, "Token 無效或已過期，請重新登錄")
+        elif is_no_auth_mode():
+            request.state.user = get_guest_admin_user()
         else:
             # 無 token
-            return api_error_response(
-                request, 401, "未登錄，請先獲取 Token（POST /api/auth/login）"
-            )
+            return api_error_response(request, 401, "未登錄，請先獲取 Token（POST /api/auth/login）")
 
     response = await call_next(request)
     return response
@@ -665,15 +647,15 @@ async def auth_middleware(request: Request, call_next):
 # ============================================================
 # P5: 路由拆分 — 從 app.py 提取的領域路由
 # ============================================================
-from src.api.routers.portfolio import router as portfolio_router
-from src.api.routers.management import router as management_router
-from src.api.routers.signals_heatmap import router as signals_heatmap_router
-from src.api.routers.risk import router as risk_router
-from src.api.routers.report_backtest import router as report_backtest_router
-from src.api.routers.paper import router as paper_router
 from src.api.routers.data_ops import router as data_ops_router
-from src.api.routers.strategies import router as strategies_router
+from src.api.routers.management import router as management_router
+from src.api.routers.paper import router as paper_router
+from src.api.routers.portfolio import router as portfolio_router
+from src.api.routers.report_backtest import router as report_backtest_router
+from src.api.routers.risk import router as risk_router
+from src.api.routers.signals_heatmap import router as signals_heatmap_router
 from src.api.routers.static_pages import router as static_pages_router
+from src.api.routers.strategies import router as strategies_router
 
 app.include_router(portfolio_router)
 app.include_router(management_router)

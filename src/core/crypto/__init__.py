@@ -1,53 +1,50 @@
 """
 加密貨幣數據包 — Binance REST + WebSocket 串流 + 技術指標 + 微結構 + 告警。
 
-模塊：
-- client.py        — REST 數據拉取（Binance / CoinGecko / CoinCap / Twelve Data）
-- ws_client.py     — 幣安 WebSocket Streams 異步客戶端
-- stream_manager.py — 串流管理器 + K 線聚合 + 快照緩存
-- indicators.py    — 加密貨幣專用技術指標引擎（30+ 指標）
-- microstructure.py — 市場微結構分析（買賣壓力/大單/盤口/波動率）
-- alerts.py        — 多維度告警引擎（RSI/MACD/BB/大單/漲跌幅）
-- service.py       — 統一服務層（WS 優先 + REST 降級）
+採用 PEP 562 按需懶加載，避免服務啟動時立即載入 Numba / SciPy 等重型依賴。
 """
 
-from src.core.crypto.alerts import AlertEvent, AlertRule, CryptoAlertEngine
-from src.core.crypto.client import (
-    CRYPTO_SYMBOLS,
-    download_crypto_kline,
-    get_crypto_multi_realtime,
-    get_crypto_realtime,
-    get_crypto_symbols,
-)
-from src.core.crypto.indicators import compute_all_crypto_indicators
-from src.core.crypto.microstructure import CryptoMicrostructureAnalyzer
-from src.core.crypto.service import (
-    CryptoDisabledError,
-    CryptoService,
-    get_crypto_service,
-)
-from src.core.crypto.stream_manager import CryptoSnapshot, CryptoStreamManager
-from src.core.crypto.ws_client import BinanceStreamClient
+from __future__ import annotations
 
-__all__ = [
-    # 原有
-    "CRYPTO_SYMBOLS",
-    "CryptoDisabledError",
-    "CryptoService",
-    "download_crypto_kline",
-    "get_crypto_multi_realtime",
-    "get_crypto_realtime",
-    "get_crypto_symbols",
-    "get_crypto_service",
-    # WebSocket
-    "BinanceStreamClient",
-    "CryptoStreamManager",
-    "CryptoSnapshot",
-    # 分析引擎
-    "compute_all_crypto_indicators",
-    "CryptoMicrostructureAnalyzer",
-    # 告警
-    "CryptoAlertEngine",
-    "AlertRule",
-    "AlertEvent",
-]
+import importlib
+from typing import Any
+
+_EXPORT_MAP: dict[str, str] = {
+    # client
+    "CRYPTO_SYMBOLS": "src.core.crypto.client",
+    "download_crypto_kline": "src.core.crypto.client",
+    "get_crypto_multi_realtime": "src.core.crypto.client",
+    "get_crypto_realtime": "src.core.crypto.client",
+    "get_crypto_symbols": "src.core.crypto.client",
+    # service
+    "CryptoDisabledError": "src.core.crypto.service",
+    "CryptoService": "src.core.crypto.service",
+    "get_crypto_service": "src.core.crypto.service",
+    # ws_client & stream_manager
+    "BinanceStreamClient": "src.core.crypto.ws_client",
+    "CryptoStreamManager": "src.core.crypto.stream_manager",
+    "CryptoSnapshot": "src.core.crypto.stream_manager",
+    # indicators & microstructure
+    "compute_all_crypto_indicators": "src.core.crypto.indicators",
+    "CryptoMicrostructureAnalyzer": "src.core.crypto.microstructure",
+    # alerts
+    "CryptoAlertEngine": "src.core.crypto.alerts",
+    "AlertRule": "src.core.crypto.alerts",
+    "AlertEvent": "src.core.crypto.alerts",
+}
+
+__all__ = list(_EXPORT_MAP.keys())
+
+
+def __getattr__(name: str) -> Any:
+    mod_path = _EXPORT_MAP.get(name)
+    if mod_path is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod = importlib.import_module(mod_path)
+    val = getattr(mod, name)
+    globals()[name] = val
+    return val
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals().keys()) | set(__all__))

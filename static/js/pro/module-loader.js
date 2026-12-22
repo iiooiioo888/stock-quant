@@ -62,14 +62,22 @@
         _loaded.add(url);
         resolve();
       };
-      s.onerror = () => reject(new Error(`module load failed: ${url}`));
+      s.onerror = () => {
+        s.remove();
+        delete _pending[url];
+        reject(new Error(`module load failed: ${url}`));
+      };
       document.body.appendChild(s);
     });
 
     const SL = window.StockQPro?.StreamLoader;
-    _pending[url] = SL
+    const p = SL
       ? SL.enqueue(run, 2, 'nav')
       : run();
+    _pending[url] = p.catch((err) => {
+      delete _pending[url];
+      throw err;
+    });
 
     return _pending[url];
   }

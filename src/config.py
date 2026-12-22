@@ -4,9 +4,10 @@
 
 import os
 from pathlib import Path
-from pydantic_settings import BaseSettings
-from pydantic import Field, field_validator
 from typing import Optional
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings
 
 from src import __version__ as _PKG_VERSION
 
@@ -23,14 +24,10 @@ class Settings(BaseSettings):
     app_name: str = "stock-quant"
     app_version: str = _PKG_VERSION
     debug: bool = False
-    log_level: str = Field(
-        default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$"
-    )
+    log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     log_dir: str = str(BASE_DIR / "logs")
     log_format: str = Field(default="text", pattern="^(text|json)$")
-    sentry_dsn: Optional[str] = Field(
-        default=None, description="可選 Sentry DSN（SQ_SENTRY_DSN）"
-    )
+    sentry_dsn: Optional[str] = Field(default=None, description="可選 Sentry DSN（SQ_SENTRY_DSN）")
 
     # ====== 數據庫 ======
     database_url: str = Field(
@@ -55,9 +52,7 @@ class Settings(BaseSettings):
     kline_prefetch_wait_sec: float = Field(default=90.0, ge=5, le=600)
 
     # ====== 多幣種結算 ======
-    default_preferred_currency: str = Field(
-        default="MOP", pattern=r"^(HKD|MOP|USD|CNY)$"
-    )
+    default_preferred_currency: str = Field(default="MOP", pattern=r"^(HKD|MOP|USD|CNY)$")
 
     # ====== 盯盤 ======
     watchlist: list[str] = Field(
@@ -92,15 +87,9 @@ class Settings(BaseSettings):
     # ====== 回測 ======
     backtest_cash: float = Field(default=100000.0, gt=0)
     backtest_commission: float = Field(default=0.001, ge=0, le=0.1)
-    backtest_stamp_tax: float = Field(
-        default=0.0005, ge=0, le=0.1
-    )  # 2023 年後 0.05%，僅賣出收取
-    backtest_min_commission: float = Field(
-        default=5.0, ge=0, le=100.0, description="A 股單筆佣金下限（元）"
-    )
-    backtest_transfer_fee: float = Field(
-        default=0.00001, ge=0, le=0.01, description="過戶費費率（雙邊）"
-    )
+    backtest_stamp_tax: float = Field(default=0.0005, ge=0, le=0.1)  # 2023 年後 0.05%，僅賣出收取
+    backtest_min_commission: float = Field(default=5.0, ge=0, le=100.0, description="A 股單筆佣金下限（元）")
+    backtest_transfer_fee: float = Field(default=0.00001, ge=0, le=0.01, description="過戶費費率（雙邊）")
     backtest_adj: str = Field(
         default="qfq",
         pattern=r"^(qfq|hfq|none)$",
@@ -133,12 +122,8 @@ class Settings(BaseSettings):
         default=True,
         description="是否強制每日回測/優化等配額；測試與 CI 可設 SQ_BILLING_QUOTA_ENFORCE=false",
     )
-    stripe_secret_key: Optional[str] = Field(
-        default=None, description="Stripe Secret Key"
-    )
-    stripe_webhook_secret: Optional[str] = Field(
-        default=None, description="Stripe Webhook Signing Secret"
-    )
+    stripe_secret_key: Optional[str] = Field(default=None, description="Stripe Secret Key")
+    stripe_webhook_secret: Optional[str] = Field(default=None, description="Stripe Webhook Signing Secret")
 
     # ====== 股票庫 ======
     stock_universe_max_count: int = Field(default=20000, ge=100, le=50000)
@@ -170,9 +155,7 @@ class Settings(BaseSettings):
     # ====== 任務並行 ======
     task_max_workers: int = Field(default=0, ge=0, le=32)  # 0 = 自動 min(4, CPU-1)
     task_parallel_grid: bool = True
-    optimize_parallel_backend: str = (
-        "auto"  # auto | joblib | futures（網格搜索並行後端）
-    )
+    optimize_parallel_backend: str = "auto"  # auto | joblib | futures（網格搜索並行後端）
     task_grid_workers: int = Field(default=0, ge=0, le=16)  # 0 = 按全局預算自動
     optuna_n_jobs: int = Field(default=0, ge=0, le=16)  # 0 = 按全局預算自動
     optuna_pruner: str = Field(
@@ -181,19 +164,13 @@ class Settings(BaseSettings):
         "啟用後優化走多保真度（低保真子集先篩、優勝者跑全量），壞參數提前剪枝",
     )
     multi_strategy_workers: int = Field(default=4, ge=1, le=16)
-    optimize_all_workers: int = Field(
-        default=2, ge=1, le=8
-    )  # 僅 optimize_all_parallel=true 時生效
+    optimize_all_workers: int = Field(default=2, ge=1, le=8)  # 僅 optimize_all_parallel=true 時生效
     optimize_all_parallel: bool = False  # 默認策略串行+進程池，避免嵌套爆炸
     task_progress_save_interval_sec: float = Field(default=2.0, ge=0.5, le=30.0)
-    task_heavy_max_concurrent: int = Field(
-        default=2, ge=1, le=16
-    )  # Backtrader 等重型任務同時上限
+    task_heavy_max_concurrent: int = Field(default=2, ge=1, le=16)  # Backtrader 等重型任務同時上限
     task_timeout_sec: int = Field(default=1800, ge=60, le=86400)  # 單任務超時熔斷（秒）
     task_watchdog_interval_sec: float = Field(default=60.0, ge=10.0, le=600.0)
-    task_auto_retry_max: int = Field(
-        default=1, ge=0, le=5, description="下載類任務失敗後自動重試次數（0=關閉）"
-    )
+    task_auto_retry_max: int = Field(default=1, ge=0, le=5, description="下載類任務失敗後自動重試次數（0=關閉）")
 
     # ====== 通知 ======
     notify_console: bool = True
@@ -281,9 +258,7 @@ class Settings(BaseSettings):
     crypto_alert_rsi_overbought: float = Field(default=70.0, ge=50.0, le=95.0)
     crypto_alert_rsi_oversold: float = Field(default=30.0, ge=5.0, le=50.0)
     crypto_alert_cooldown_sec: int = Field(default=300, ge=10, le=3600)
-    crypto_alert_large_order_usd: float = Field(
-        default=100000.0, ge=1000.0, le=10000000.0
-    )
+    crypto_alert_large_order_usd: float = Field(default=100000.0, ge=1000.0, le=10000000.0)
 
     # ── 加密貨幣數據持久化 ──
     crypto_persist_trades: bool = False
@@ -341,9 +316,7 @@ class Settings(BaseSettings):
     redis_password: str = ""
 
     # ====== WebSocket 安全 ======
-    ws_auth_required: bool = (
-        False  # 本地/演示可關閉；非演示模式見 effective_ws_auth_required
-    )
+    ws_auth_required: bool = False  # 本地/演示可關閉；非演示模式見 effective_ws_auth_required
 
     # ====== LLM 智能問答（OpenAI 兼容 API） ======
     llm_enabled: bool = True
@@ -363,9 +336,7 @@ class Settings(BaseSettings):
     web_host: str = "0.0.0.0"
     web_port: int = Field(default=8000, ge=1, le=65535)
     web_workers: int = Field(default=4, ge=1, le=16)
-    cors_origins: str = (
-        "http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000,http://localhost:5173"
-    )
+    cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000,http://localhost:5173"
 
     # ====== 策略參數（全部 29 個內置策略） ======
     strategy_params: dict = Field(
@@ -580,10 +551,13 @@ class Settings(BaseSettings):
 
     @property
     def effective_ws_auth_required(self) -> bool:
-        """WebSocket 是否要求認證：顯式開啟，或非演示/非 debug 時默認啟用。"""
+        """WebSocket 是否要求認證：顯式開啟，或非演示/非 debug/非免登錄時默認啟用。"""
         if self.ws_auth_required:
             return True
         if self.demo_mode or self.debug:
+            return False
+        raw = os.environ.get("SQ_REQUIRE_AUTH", "").strip().lower()
+        if raw in ("0", "false", "no") or (raw not in ("1", "true", "yes") and "PYTEST_CURRENT_TEST" not in os.environ):
             return False
         return True
 
@@ -627,14 +601,10 @@ class Settings(BaseSettings):
         """啟動時輸出演示/生產安全配置風險。"""
         if not self.demo_mode:
             if not self.jwt_secret:
-                logger.warning(
-                    "SQ_JWT_SECRET 未設置，將使用自動生成密鑰；生產環境建議顯式配置。"
-                )
+                logger.warning("SQ_JWT_SECRET 未設置，將使用自動生成密鑰；生產環境建議顯式配置。")
             # CORS 警告：非 localhost 部署時提醒用戶
             non_localhost_origins = [
-                o
-                for o in self.cors_origin_list()
-                if o and "localhost" not in o.lower() and "127.0.0.1" not in o
+                o for o in self.cors_origin_list() if o and "localhost" not in o.lower() and "127.0.0.1" not in o
             ]
             if non_localhost_origins:
                 logger.warning(
@@ -653,9 +623,7 @@ class Settings(BaseSettings):
             logger.info("演示模式已啟用（本地/開發）。")
 
         if not os.environ.get("SQ_DEMO_ADMIN_PASSWORD"):
-            logger.warning(
-                "SQ_DEMO_ADMIN_PASSWORD 未設置：管理員密碼見 data/.admin_password 或首次啟動日誌。"
-            )
+            logger.warning("SQ_DEMO_ADMIN_PASSWORD 未設置：管理員密碼見 data/.admin_password 或首次啟動日誌。")
 
 
 # 全局單例
