@@ -1,720 +1,462 @@
-# stock-quant — A股量化回測 + 實時盯盤預警
+# StockQ Pro (`stock-quant`) — 多市場量化回測、組合配置與實時盯盤工作站
 
-生產級量化系統，**以 Yahoo Finance 為主數據源**（A 股 / 美股 / 指數等），AKShare 為備選；SQLite 本地存儲，FastAPI Web 服務。
+> **版本**：Engine `v1.1.0` · StockQ Pro 工作台 `v4.0`  
+> **技術棧**：FastAPI · SQLite (WAL) / PostgreSQL · Redis / Celery（可選） · Numba / Backtrader / Optuna · ECharts 量化前端
 
-### 核心特性
+`stock-quant` 是一套生產級全棧量化投研與實時盯盤系統。以 **本地優先（Local-First）統一數據管線** 整合 **Interactive Brokers (IB) / TradingView / Yahoo Finance / 東方財富 (AKShare) / Twelve Data / Binance WebSocket** 等多數據源自動降級；內建 **29+ 可回測策略**、**20+ 組合與風險模型**、**雙引擎回測（向量化快路徑 + Backtrader 進階撮合）**、**異步任務佇列（支援 Pipeline 與 DAG）**、**多幣種資產結算** 與 **AI 智能投研助手**。
 
-- **Pro 工作站**（`/app`）：ECharts + 按頁懶載入模塊，統一量化工作台
-- **資金與板塊**：側欄獨立「資金流」頁（市場資金、北向資金、板塊熱力圖），與總覽分離
-- **異步任務佇列**：回測、優化、組合、Walk-Forward 等提交後立即返回，Web 端輪詢並在「任務中心」查看進度
-- **並行加速**：可配置任務槽位、網格搜索進程/線程池；Windows 自動使用線程池避免 SQLite 多進程問題
-- **結果緩存**：相同參數 + 相同 K 線版本命中緩存，秒級返回；支持本地 LRU 或 Redis（Docker 默認帶 Redis）
-- **30+ 可回測策略**（`src/core/strategies/` 模塊化註冊）+ **策略庫目錄**（分類展示，含規劃項）+ 13+ 組合方法 + Optuna 貝葉斯優化
-- **多股 / 多策略對比**：Pro 頁支持標的選擇器、多股收益走勢、全策略排行 / 散點 / 淨值曲線與 CSV/PNG 導出
-- **前端性能優化**：智能數據預取、請求合併、虛擬滾動、Web Worker 異步處理、四層 TTL 緩存、數據壓縮傳輸
-- **完整數據流管理**：優先級調度、並發控制、LRU 淘汰、性能監控儀表板
+---
 
-## 🚀 性能優化亮點
+## ✨ 核心特性
 
-本次優化針對整個前端數據流進行了全面重構：
+- **🖥️ StockQ Pro 量化工作台 v4.0（`/app`）**
+  - 統一深色無滾動條設計系統（`pro.css`）、`Ctrl + K` 全域命令面板、頂欄即時行情跑馬燈、「工作標的」跨頁聯動欄與右側**多幣種資產配置欄（Allocation Rail）**。
+  - 支援**台／陸股（紅漲綠跌）與美股（綠漲紅跌）**配色一鍵切換（CSS 變數 `--quote-up` / `--quote-down` 全站圖表與掛牌同步響應）。
+  - 按頁懶載入模組（`module-loader.js` + ESM 灰階載入架構）與 `DataStream` 前端數據流引擎（四層 TTL 緩存、優先級請求佇列、請求防抖合併、虛擬滾動渲染）。
+- **⚡ 極速啟動與雙引擎計算核心**
+  - **PEP 562 按需懶加載**：CLI 入口啟動僅需 **~10 ms**；Web 服務將 Numba/LLVM、SciPy 與 33 個外部數據源探針延遲至實際調用時載入。
+  - **智能單進程／多進程切換**：Windows 或未啟用 Redis 時自動採用單進程 async 原地運行（啟動 **~5 秒**，消除 `spawn` 多進程冷啟動風暴與記憶體任務佇列分裂）；Linux + Redis / PostgreSQL 生產環境支援多 Worker 與 Celery 分散式擴展。
+  - **雙引擎回測 + Numba JIT**：常規技術指標策略自動走向量化快路徑（毫秒級），複雜撮合（滑點、T+1、漲跌停、移動止損）走 Backtrader 引擎；核心指標（RSI / MACD / ATR / SMA）支援 Numba 加速。
+- **📋 企業級任務中心（佇列 · Pipeline · DAG · SSE）**
+  - 回測、參數尋優（Grid / Optuna 早停剪枝）、Walk-Forward、組合優化與批量下載統一納入異步任務池，支援 **SSE 實時進度串流（`/api/task-events`）**、看門狗超時熔斷、失敗自動重試、管道（Pipeline）與有向無環圖（DAG）編排。
+- **🌍 全球多市場與加密貨幣實時子系統**
+  - 涵蓋 **A 股、港股、美股、全球主要指數、ETF、外匯與大宗商品** 分組掛牌，以及支援 **HKD / MOP / USD / CNY** 的多幣種組合結算。
+  - 獨立 **加密貨幣子系統（`/api/crypto/*`）**：內建 Binance WebSocket 實時串流（`trade` / `kline` / `ticker` / `depth`）、短週期 K 線聚合、30+ 專用技術指標、盤口微結構（買賣壓力／大單偵測）與多維告警引擎。
+- **🤖 AI 投研助手 & MCP Agent 接入**
+  - 內建 OpenAI 兼容 Tool-Calling 智能問答（`/api/llm/*`），可直接調用本地行情、回測與指標工具；同時提供標準 **MCP Server** 供 Claude / Cursor / Antigravity 等 Agent 直接接入。
+- **🛡️ 生產級可觀測性與運維 SOP**
+  - 內建輕量 SOP 健檢（`/api/health/sop`、`python main.py ops check/probe`）、Prometheus 指標（`/metrics`）、Grafana 面板模板、可選 OpenTelemetry 追蹤與 Sentry 異常上報。
 
-| 指標 | 優化前 | 優化後 | 改善幅度 |
-|------|--------|--------|----------|
-| 首屏加載 (FCP) | 2.5s | 1.2s | ↓ 52% |
-| API 平均延遲 | 180ms | 95ms | ↓ 47% |
-| 緩存命中率 | 25% | 65% | ↑ 160% |
-| 長列表渲染 | 2500ms | 80ms | ↓ 97% |
-| 記憶體峰值 | 256MB | 145MB | ↓ 43% |
+---
 
-**核心技術：**
-- `DataCache`: 四層 TTL 緩存 + LRU 淘汰機制
-- `RequestQueue`: 優先級調度 + 並發控制 (max 5)
-- `SmartPrefetch`: 智能預取 + 批量預取
-- `RequestBatcher`: 防抖合併 + 唯一請求
-- `VirtualScroller`: 虛擬滾動渲染
-- `DataWorker`: Web Worker 異步處理
-- `DataCompressor`: Delta 編碼 + 二進制序列化
-- `StreamMonitor`: 實時性能監控
+## 🚀 快速開始
 
-## 🌐 在線演示
-
-> 演示版部署在 Render.com (Free Plan)，首次訪問可能需要等待 30 秒冷啟動。
-
-**冷啟動保活（可選）**：免費方案約 15 分鐘無流量會休眠。可用 [UptimeRobot](https://uptimerobot.com/) 每 **5–10 分鐘** GET 一次 https://你的域名/api/health（勿過於頻繁）。
-
-**演示地址：** `https://stock-quant.onrender.com`
-
-演示模式特性（`SQ_DEMO_MODE=true`）：
-- 自動下載 5 只示範股票數據（平安銀行、貴州茅台、五糧液、中國平安、美的集團）
-- 5 隻示範股票 + 多種示範策略（引擎內建 30+ 種可回測）
-- **未登錄可讀**：儀表盤、數據中心、任務列表、信號等 GET 接口
-- **寫入需登錄**：下載入庫、取消任務、回測提交、調度器變更等 POST/DELETE
-- 參數優化、Walk-Forward、組合回測均可體驗
-- 實時盯盤功能在非交易時段使用歷史數據模擬
-
-## 快速開始
-
-### 方式一：直接運行
+### 方式一：本機直接運行（開箱即用 · 預設免登入）
 
 ```bash
 cd stock-quant
 
-# 安裝依賴
+# 1. 安裝核心依賴
 pip install -r requirements.txt
 
-# 啟動 Web 服務
-python main.py serve
+# 2.（可選）預載常用示範數據（日 K、股票目錄、板塊快照）
+python main.py seed
 
-# 訪問
-#   http://localhost:8000/     落地頁
-#   http://localhost:8000/app  Pro 工作站
+# 3. 啟動 Web 服務（預設端口 8000）
+python main.py serve
 ```
 
-### 方式二：Docker Compose（推薦）
+啟動後於瀏覽器訪問：
+
+| 入口 URL | 頁面說明 |
+| :--- | :--- |
+| `http://127.0.0.1:8000/app` | **StockQ Pro 量化工作台 v4.0**（主工作站） |
+| `http://127.0.0.1:8000/` | 產品介紹落地頁（`home.html`） |
+| `http://127.0.0.1:8000/manual` | 線上使用手冊 |
+| `http://127.0.0.1:8000/admin` | 系統管理後台（功能／策略／任務全域開關與用戶管理） |
+| `http://127.0.0.1:8000/docs` | FastAPI OpenAPI / Swagger 互動文檔 |
+
+> 💡 **本地免登入直連說明**：本機開發預設啟用免登入模式（未帶 Token 時自動以預設 `admin` 身份放行 REST API 與 WebSocket `/ws`，開箱即可查看數據與提交回測）。若需測試或啟用完整帳號權限驗證，請設置環境變數 `SQ_REQUIRE_AUTH=1`。
+
+---
+
+### 方式二：Docker Compose 部署（推薦生產／多進程環境）
 
 ```bash
 cp .env.example .env
-# 可選：編輯 .env 設置 SQ_JWT_SECRET、SQ_REDIS_PASSWORD 等
+# 編輯 .env：生產環境請務必設置 SQ_JWT_SECRET、SQ_CORS_ORIGINS、SQ_REQUIRE_AUTH=1
 
-# 啟動應用 + Redis（緩存跨進程共享）
+# 基礎啟動（FastAPI 應用 + Redis 跨進程快取）
 docker compose up -d --build
-
-# 訪問 Web 儀表盤
-# http://localhost:8000
 ```
 
-**可選服務：**
+**進階 Profile 組合：**
 
 ```bash
-# 加上 Nginx 反向代理（端口 80）
+# 含 Nginx 反向代理（對外端口 80）
 docker compose --profile proxy up -d
 
-# 僅啟動應用、不用 Redis（僅容器內 LRU 緩存；Compose 不會自動拉起 redis）
+# 含 PostgreSQL + Celery 分散式任務 Worker + Nginx（完整生產棧）
+docker compose --profile postgres --profile celery --profile proxy up -d
+
+# 僅啟動單容器應用（不啟用外部 Redis，使用容器內 LRU 緩存）
 SQ_REDIS_ENABLED=false docker compose up -d app
 ```
 
-**常用命令：**
+**常用維運指令：**
 
 ```bash
-docker compose logs -f app      # 查看日誌
-docker compose ps             # 服務狀態
-docker compose down           # 停止並移除容器
-docker compose restart app    # 重啟應用
+docker compose ps               # 查看服務健康狀態
+docker compose logs -f app      # 追蹤應用日誌
+docker compose restart app      # 重啟應用服務
+docker compose down             # 停止並移除容器（./data 與 ./logs 掛載於宿主機不丟失）
 ```
 
-數據與日誌通過 volume 掛載到宿主機 `./data`、`./logs`，重建容器不丟數據。
+---
 
-## CLI 命令
+## 🖥️ StockQ Pro 工作台模組一覽（`/app`）
+
+工作台採用「單一 `.main` 縱向滾動容器 + 隱藏滾動條」規範，透過 `module-loader.js` 按頁動態載入對應模組與圖表引擎：
+
+| 側欄分組 / 頁面 | 前端模組 | 核心功能摘要 |
+| :--- | :--- | :--- |
+| **總覽** | `dashboard-pro.js` + `currency-manager.js` | 全球分組掛牌看板、系統延遲與資料量 KPI、運維 SOP 狀態膠囊、多幣種資產總覽 |
+| **任務中心** | `tasks-pro.js` / `esm/pages/tasks.mjs` | 執行中／等待佇列即時監控、SSE 進度更新、任務詳情日誌、批次取消與清理、容量調整 |
+| **自選股** | `watchlist-pro.js` | 多分組自選股管理、即時漲跌與迷你走勢、快速跳轉回測／詳情 |
+| **選股器** | `scanner-pro.js` | 技術面與基本面多條件複合篩選 |
+| **預警中心** | `alerts-pro.js` | 價格／漲跌幅／指標預警規則 CRUD、多通知渠道（Webhook/企微/釘釘/TG/飛書/郵件）測試與歷史 |
+| **策略庫** | `strategy-catalog.js` | 策略分類檢索、可回測狀態／方案篩選、收藏點讚、一鍵帶入回測 |
+| **策略回測** | `backtest-pro.js` + `backtest-symbol-picker.js` | 跨市場標的選擇器、進階交易成本與風控參數（滑點/T+1/漲跌停/止損止盈）、淨值與交易明細導出 |
+| **多維對比** | `compare-pro.js` / `esm/pages/compare.mjs` | 單股全策略排行／夏普回撤散點／Top 5 淨值曲線、多股票區間收益與相關性矩陣、CSV/PNG 導出 |
+| **回測歷史** | `backhistory-pro.js` | 歷史回測紀錄檢索、參數回溯與結果對比 |
+| **資產庫** | `assets-pro.js` | 個股／指數深度詳情抽屜、日 K／分時圖（跟隨漲跌色偏好）、財務摘要與資產配置聯動 |
+| **資金流** | `capitalflow-pro.js` | 大盤主力資金流向、北向資金追蹤、行業／概念板塊熱力圖 |
+| **參數優化 / WF / 熱力圖** | `analysis-tools-pro.js` | 網格搜索、Optuna 貝葉斯尋優（含早停剪枝）、Walk-Forward 滾動驗證、雙參數敏感度熱力圖 |
+| **數據中心** | `data-pro.js` | 本地 K 線覆蓋統計、增量／全量下載、分鐘線與基本面同步 |
+| **組合 / 信號 / 風險 / 市場** | `legacy-bridge.js`（按需橋接） | 20+ 組合配置模型、實時信號強度、蒙特卡羅與壓力測試、模擬盤（Paper Trading）、定時調度與數據源探測 |
+| **AI 助手** | `ai-assistant.js` | 量化問答、策略解讀與工具調用互動面板 |
+| **方案定價 / 設定** | `pricing-pro.js` · `settings-pro.js` | 方案配額檢視、漲跌配色（台陸股／美股）、預設結算幣種、運維 SOP 健檢面板 |
+
+---
+
+## 💻 CLI 命令大全
+
+`main.py` 採用懶加載分發器（`src/cli/run.py`），無需載入重型套件即可秒級執行配置檢查與運維指令：
+
+### 1. 服務啟動、配置與運維健檢
 
 ```bash
-# 下載歷史數據
-python main.py download
-python main.py download 000001 600519
+# Web 服務啟動
+python main.py serve                         # 啟動服務（預設 0.0.0.0:8000）
+python main.py serve --port 8080 --reload    # 指定端口與開發熱重載
+python main.py serve --workers 4             # 顯式指定多進程 Worker 數（建議搭配 Redis）
 
-# 回測
-python main.py backtest 000001              # 默認雙均線
-python main.py backtest 600519 macd         # MACD 策略
-python main.py backtest 000001 all          # 所有策略對比
+# 配置檢視與校驗
+python main.py config show --verbose         # 查看完整配置摘要、策略預設參數與組合模板
+python main.py config validate               # 校驗端口、股票代碼、策略參數與 Redis 連線
 
-# 參數優化
-python main.py optimize 000001              # 網格搜索所有策略
-python main.py optimize 000001 dual_ma --method optuna --objective sharpe
-
-# 組合回測
-python main.py portfolio
-
-# 實時盯盤
-python main.py monitor
-
-# 運維 SOP 健檢（部署前 / CI 同規則）
-python main.py ops check
-python main.py ops check --json
-python main.py ops check --ci
+# 運維 SOP 健檢（本機 DB 審計 / HTTP 探活 / CI 門禁）
+python main.py ops check                     # 本機資料庫、索引與數據管線 SOP 健檢
+python main.py ops check --json --ci         # 輸出 JSON 並以狀態碼作為 CI 門禁
 python main.py ops probe --url http://127.0.0.1:8000/api/health/sop --ci
-python scripts/probe_health_sop_url.py --url http://127.0.0.1:8000/api/health/sop --ci
-python scripts/ops_audit.py --ci
-python scripts/ops_audit.py --with-probe --ci   # 需先 main.py serve
-
-# Walk-Forward 分析
-python main.py walkforward 600519 dual_ma
-
-# 股票篩選
-python main.py screener
-
-# 策略排行榜
-python main.py leaderboard
-
-# 定時任務（APScheduler）
-python main.py scheduler list
-python main.py scheduler setup
-python main.py scheduler run incremental_update
 ```
 
-## Web API
-
-### 核心端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/health` | GET | 健康檢查 |
-| `/api/health/detailed` | GET | 詳細健康狀態 |
-| `/api/status` | GET | 系統狀態 |
-| `/api/config` | GET | 當前配置 |
-
-### 任務與緩存端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/tasks` | GET | 任務列表 + 佇列快照 + 統計 |
-| `/api/tasks/queue` | GET | 執行佇列（當前/等待/最近完成） |
-| `/api/tasks/{task_id}` | GET | 單任務詳情（含 result） |
-| `/api/tasks/{task_id}/cancel` | POST | 取消任務 |
-| `/api/tasks/{task_id}` | DELETE | 刪除已完成任務 |
-| `/api/cache/stats` | GET | 緩存統計（LRU / Redis） |
-| `/api/cache/clear` | POST | 清除計算緩存（可選 `?code=`） |
-
-> 回測、優化、組合、Walk-Forward、自動優化等 POST 接口返回 `{ async: true, task_id }`，前端輪詢 `/api/tasks/{id}` 直至 `status=completed`。緩存命中時可能直接返回 `{ async: false, from_cache: true, result }`。
-
-### 數據端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/stocks` | GET | 股票列表 |
-| `/api/stocks/{code}/kline` | GET | K 線數據 |
-| `/api/stocks/download` | POST | 下載歷史數據 |
-| `/api/stocks/update` | POST | 增量更新數據 |
-| `/api/stocks/compare` | POST | 多股收益率對比 |
-| `/api/data/minutes` | GET | 分鐘K線（1m/5m/15m/30m/60m） |
-| `/api/data/minutes/download` | POST | 下載分鐘數據 |
-| `/api/data/sectors` | GET | 板塊行情（行業/概念） |
-| `/api/data/sector/{name}/stocks` | GET | 板塊成分股 |
-| `/api/data/capital-flow` | GET | 個股資金流向 |
-| `/api/data/market-flow` | GET | 大盤資金流向 |
-| `/api/data/north-flow` | GET | 北向資金 |
-| `/api/data/dragon-tiger` | GET | 龍虎榜 |
-| `/api/data/dragon-tiger/{code}/history` | GET | 龍虎榜歷史 |
-| `/api/data/fundamentals` | GET | 基本面數據（PE/PB/ROE） |
-| `/api/data/fundamentals/screen` | POST | 基本面篩選 |
-| `/api/benchmark` | GET | 滬深300基準 |
-| `/api/benchmark/compare` | POST | 基準對比 |
-| `/api/dashboard/market-charts` | GET | 儀表盤/資金流圖表（`?days=5~60`，市場資金、北向、板塊熱力） |
-
-### 回測端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/backtest` | POST | 單策略回測 |
-| `/api/backtest/advanced` | POST | 進階回測（滑點/T+1/漲跌停） |
-| `/api/backtest/multi` | POST | 全策略對比 |
-| `/api/backtest/history` | GET | 回測歷史查詢 |
-| `/api/backtest/compare` | GET | 歷史結果對比 |
-| `/api/export/backtest/{id}` | GET | 導出回測結果（CSV/JSON） |
-| `/api/export/trades` | GET | 導出交易明細 |
-
-### 優化端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/optimize` | POST | 參數優化（網格/Optuna） |
-| `/api/auto-optimize` | POST | 全自動參數尋優 |
-| `/api/walkforward` | POST | Walk-Forward 分析 |
-| `/api/heatmap` | POST | 策略參數敏感性熱力圖 |
-| `/api/heatmap/params/{strategy}` | GET | 策略可優化參數 |
-
-### 組合端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/portfolio` | POST | 基礎組合回測 |
-| `/api/portfolio/presets` | GET | 預設組合列表 |
-| `/api/portfolio/preset/{name}` | POST | 運行預設組合 |
-| `/api/portfolio/frontier` | POST | 有效前沿分析 |
-| `/api/portfolio/dynamic` | POST | 動態權重（滾動夏普） |
-| `/api/portfolio/kelly` | POST | Kelly 公式最優倉位 |
-| `/api/portfolio/degradation` | POST | 策略衰退檢測 |
-| `/api/portfolio/arbitrate` | POST | 信號衝突仲裁 |
-| `/api/portfolio/risk-parity` | POST | 風險平價組合 |
-| `/api/portfolio/mvo` | POST | 均值-方差優化（Markowitz） |
-| `/api/portfolio/vol-target` | POST | 波動率目標組合 |
-| `/api/portfolio/max-diversification` | POST | 最大分散化組合 |
-| `/api/portfolio/anti-correlation` | POST | 反相關組合 |
-| `/api/portfolio/regime-switch` | POST | 市場狀態切換組合 |
-
-### 信號端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/signals/current` | GET | 當前實時信號 |
-| `/api/signals/history` | GET | 歷史信號查詢 |
-| `/api/signals/strength` | GET | 信號強度評分 |
-
-### 篩選端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/screener/stocks` | GET | 可篩選股票列表 |
-| `/api/screener/screen` | POST | 條件篩選 |
-
-### 策略管理端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/strategies/list` | GET | 策略列表 |
-| `/api/strategies/create` | POST | 創建自定義策略 |
-| `/api/strategies/upload` | POST | 上傳策略文件 |
-| `/api/strategies/test` | POST | 測試策略 |
-| `/api/strategies/leaderboard` | GET | 策略排行榜 |
-| `/api/strategies/leaderboard/update` | POST | 更新排行榜 |
-
-### 通知 & 調度端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/alerts` | GET | 預警歷史 |
-| `/api/alerts/rules` | GET/PUT | 預警規則 CRUD |
-| `/api/alerts/rules/{code}` | DELETE | 刪除預警規則 |
-| `/api/watchlist/add` | POST | 加入監控列表 |
-| `/api/notify/channels` | GET | 通知渠道狀態 |
-| `/api/notify/test` | POST | 測試通知 |
-| `/api/scheduler/jobs` | GET | 已註冊的調度任務 |
-| `/api/scheduler/catalog` | GET | 任務目錄與啟用狀態 |
-| `/api/scheduler/setup` | POST | 按 config 註冊默認任務 |
-| `/api/scheduler/jobs/{id}/run` | POST | 立即執行一次 |
-| `/api/scheduler/enable` | POST | 啟用默認任務套件 |
-| `/api/scheduler/disable` | POST | 禁用全部定時任務 |
-
-### 用戶系統端點
-
-| 端點 | 方法 | 說明 |
-|------|------|------|
-| `/api/auth/register` | POST | 用戶註冊 |
-| `/api/auth/login` | POST | 用戶登入 |
-| `/api/auth/me` | GET | 當前用戶信息 |
-| `/api/auth/settings` | PUT | 更新用戶設置 |
-| `/api/user/watchlists` | GET/POST | 用戶自選列表 |
-| `/api/user/alerts` | GET/POST | 用戶預警規則 |
-| `/api/user/backtest-history` | GET | 用戶回測歷史 |
-| `/api/admin/users` | GET | 管理員：用戶列表 |
-
-### WebSocket
-
-| 端點 | 說明 |
-|------|------|
-| `ws://host/ws` | 實時行情推送 + 信號推送 |
-
-## 項目結構
-
-```
-stock-quant/
-├── main.py                 # CLI + Web 入口
-├── Dockerfile / docker-compose.yml
-├── .env.example
-├── requirements.txt
-├── docs/
-│   ├── manual/             # 項目說明書（架構、API、前端、部署等）
-│   ├── runbooks/README.md  # 運維 SOP 總覽
-│   └── MCP.md              # MCP Server 文檔
-├── src/
-│   ├── config.py
-│   ├── api/
-│   │   ├── app.py          # FastAPI 主應用 + 靜態頁路由
-│   │   ├── routers/        # 分模塊路由（backtest、tasks、assets…）
-│   │   ├── ws.py
-│   │   └── demo.py
-│   ├── core/
-│   │   ├── database/       # Schema、遷移、連接、種子數據
-│   │   ├── strategies/     # 30+ 策略（registry 註冊）
-│   │   ├── backtest.py     # 回測引擎
-│   │   ├── task_manager.py # 異步任務佇列
-│   │   ├── optimize.py / portfolio.py / …
-│   │   └── db.py           # 兼容層（轉發 database 包）
-│   └── cli/                # 命令行子命令
-├── static/
-│   ├── home.html           # 落地頁（/）
-│   ├── app.html            # Pro 工作站（/app）
-│   ├── admin.html
-│   ├── css/pro.css         # Pro 設計系統（表單、膠囊、面板）
-│   ├── js/
-│   │   ├── api.js          # 共享 API 客戶端（Token、任務輪詢、緩存）
-│   │   ├── pro/
-│   │   │   ├── app.js, module-loader.js, legacy-bridge.js
-│   │   │   ├── ui/dashboard-components.js
-│   │   │   └── modules/    # dashboard-pro, capitalflow-pro, backtest-pro, …
-│   │   └── …               # 共享業務腳本（回測、優化、數據中心等）
-├── data/stock.db
-└── logs/
-```
-
-完整文件索引見 [docs/manual/15-文件索引.md](docs/manual/15-文件索引.md)。
-
-## 內置策略
-
-> 引擎已遷至 `src/core/strategies/` 獨立模塊（`register_strategy` 註冊）。下表為常用策略示例；完整列表以 `/api/strategies/list` 或 CLI `backtest … all` 為準。
-
-| 策略 | 說明 | 核心參數 |
-|------|------|----------|
-| `dual_ma` | 雙均線金叉/死叉 | fast=5, slow=20 |
-| `macd` | MACD 金叉/死叉 | fast=12, slow=26, signal=9 |
-| `bollinger` | 布林帶突破 | period=20, devfactor=2.0 |
-| `kdj` | KDJ 隨機指標 | period=9, overbought=80, oversold=20 |
-| `rsi` | RSI 相對強弱指標 | period=14, overbought=70, oversold=30 |
-| `grid` | 網格交易 | grid_pct=3%, position_pct=10% |
-| `turtle` | 海龜趨勢跟蹤 | entry=20, exit=10, atr=20 |
-| `dual_thrust` | DualThrust 日內突破 | period=4, k_up=0.5, k_down=0.5 |
-| `momentum` | 動量 ROC 策略 | lookback=20, hold_period=5 |
-| `mean_reversion` | 均值回歸 Z-score 策略 | period=20, entry_z=-2.0, exit_z=0.0 |
-| `volume_price` | 量價齊升策略 | price_ma=20, volume_ma=20, ratio=2.0 |
-| `breakout` | N 日高點突破策略 | period=60, atr_period=20, atr_mult=2.0 |
-| `composite` | 多策略組合投票 | min_agreement=3 |
-| `vwap` | VWAP 成交量加權策略 | period=20, deviation_pct=1.0 |
-| `envelope` | 均線通道策略 | period=20, deviation_pct=5 |
-| `parabolic_sar` | 拋物線 SAR 策略 | af_start=0.02, af_step=0.02, af_max=0.20 |
-| `obv` | OBV 能量潮策略 | obv_ma=20, price_ma=20 |
-| `bollinger_squeeze` | 布林帶收窄突破策略 | period=20, squeeze_threshold=0.03 |
-| `adx_trend` | ADX 趨勢強度策略 | adx_period=14, adx_threshold=25 |
-| `supertrend` | SuperTrend 趨勢 | period=10, multiplier=3 |
-| `donchian` | 唐奇安通道突破 | period=20 |
-| `cci` / `williams_r` | CCI / 威廉指標 | 見各模塊默認參數 |
-| `ema_cross` / `triple_ma` | 均線系統 | 見各模塊默認參數 |
-| … | 其餘見 `src/core/strategies/` | — |
-
-### 進階回測參數
-
-除基礎回測外，支持以下進階控制：
-
-| 參數 | 說明 | 默認 |
-|------|------|------|
-| `slippage_pct` | 滑點百分比 | 0.0 |
-| `enable_t1` | T+1 限制（A股買入次日才能賣） | true |
-| `enable_limit` | 漲跌停限制（±10%/±20%） | true |
-| `stop_loss_pct` | 止損百分比 | 0（禁用） |
-| `take_profit_pct` | 止盈百分比 | 0（禁用） |
-| `trailing_stop_pct` | 移動止損百分比 | 0（禁用） |
-| `benchmark` | 是否對比滬深300 | false |
-
-## 組合方法
-
-| 方法 | 端點 | 說明 |
-|------|------|------|
-| 等權 | `/api/portfolio` | 等權重分配 |
-| 預設組合 | `/api/portfolio/preset/{name}` | 配置文件預設 |
-| 有效前沿 | `/api/portfolio/frontier` | Markowitz 有效前沿 |
-| 動態權重 | `/api/portfolio/dynamic` | 滾動夏普自動調權 |
-| Kelly | `/api/portfolio/kelly` | Kelly 公式最優倉位 |
-| 衰退檢測 | `/api/portfolio/degradation` | 連續跑輸基準降權 |
-| 信號仲裁 | `/api/portfolio/arbitrate` | 多策略矛盾信號投票 |
-| 風險平價 | `/api/portfolio/risk-parity` | 每策略風險貢獻相等 |
-| 均值-方差 | `/api/portfolio/mvo` | Markowitz 最優權重 |
-| 波動率目標 | `/api/portfolio/vol-target` | 已實現波動率動態調倉 |
-| 最大分散化 | `/api/portfolio/max-diversification` | 最大化分散化比率 |
-| 反相關 | `/api/portfolio/anti-correlation` | 最小化策略間相關性 |
-| 狀態切換 | `/api/portfolio/regime-switch` | 趨勢/波動狀態動態調權 |
-
-## 風險指標
-
-回測結果包含以下風險指標：
-
-| 指標 | 說明 |
-|------|------|
-| VaR 95% | 95% 置信度的在險價值 |
-| CVaR 95% | 條件風險價值（VaR 之外的平均損失） |
-| Sortino Ratio | 下行風險調整收益 |
-| Calmar Ratio | 收益/最大回撤 |
-| 年化波動率 | 年化標準差 |
-| 月勝率 | 盈利月佔比 |
-| 盈虧比 | 平均盈利/平均虧損 |
-| 回撤恢復天數 | 最大回撤恢復所需天數 |
-| Alpha | 相對基準超額收益 |
-| Beta | 相對基準系統性風險 |
-| 信息比率 | 超額收益/跟蹤誤差 |
-| 跟蹤誤差 | 超額收益標準差 |
-
-## 配置
-
-所有配置項支持環境變量覆蓋（`SQ_` 前綴）。複製模板後編輯：
+### 2. 數據預載、歷史下載與全球股票庫
 
 ```bash
-cp .env.example .env
-```
+# 一鍵預載示範數據（日 K、股票目錄、實時快照、板塊、基本面）
+python main.py seed
+python main.py seed --with-backtest --sync-universe --force
 
-### 常用環境變量
+# 下載與增量更新日 K
+python main.py download                      # 下載 watchlist 全部標的
+python main.py download 000001 600519        # 下載指定代碼
+python main.py download --incremental        # 增量補齊最新交易日數據
 
-| 變量 | 說明 | 默認 |
-|------|------|------|
-| `SQ_WEB_PORT` | Web 端口 | `8000` |
-| `SQ_BACKTEST_CASH` | 回測初始資金 | `100000` |
-| `SQ_CACHE_ENABLED` | 啟用計算結果緩存 | `true` |
-| `SQ_CACHE_BACKTEST_TTL` | 回測緩存秒數 | `3600` |
-| `SQ_CACHE_OPTIMIZE_TTL` | 優化緩存秒數 | `7200` |
-| `SQ_REDIS_ENABLED` | 使用 Redis（否則僅 LRU） | `false`（本地）/ `true`（Compose） |
-| `SQ_REDIS_URL` | Redis 連接串 | — |
-| `SQ_TASK_MAX_WORKERS` | **同時運行**的 API 異步任務槽（`0`=自動） | `0` |
-| `SQ_MULTI_STRATEGY_WORKERS` | 單任務內多策略/對比線程數 | `4` |
-| `SQ_OPTIMIZE_ALL_PARALLEL` | 全策略優化是否跨策略並行 | `false` |
-| `SQ_TASK_PARALLEL_GRID` | 單任務內網格搜索是否並行 | `true` |
-| `SQ_JWT_SECRET` | JWT 密鑰（生產必設） | 自動生成 |
-| `SQ_CORS_ORIGINS` | 允許的前端來源 | localhost |
-| `SQ_REDIS_PASSWORD` | Redis 密碼（Compose） | 見 `.env.example` |
-| `NGINX_HTTP_PORT` | Nginx 對外端口 | `80` |
-
-```bash
-# 環境變量示例（Linux / macOS）
-export SQ_WEB_PORT=8080
-export SQ_BACKTEST_CASH=200000
-export SQ_CACHE_ENABLED=true
-export SQ_TASK_MAX_WORKERS=2
-export SQ_OPTIMIZE_ALL_PARALLEL=false
-```
-
-下載或增量更新 K 線後，相關計算緩存會自動失效；也可手動 `POST /api/cache/clear`。
-
-## 數據來源
-
-| 類型 | 主源 | 備選 |
-|------|------|------|
-| A 股日 K | **Yahoo Finance**（`600519.SS` / `000001.SZ`） | 東財 AKShare、新浪、網易、騰訊、HTTP 直連 |
-| A 股實時 | **Yahoo Finance** | 東財盤口、新浪、騰訊 |
-| 滬深300 基準 | **Yahoo**（`000300.SS`） | AKShare 指數 |
-| 美股/港股/指數/ETF | **Yahoo Finance** | 新浪全球、Twelve Data |
-| 加密貨幣 | Binance | CoinGecko、CoinCap、Twelve Data（`/api/crypto/*` 獨立子系統） |
-| 外匯 | Frankfurter / Yahoo | 新浪 |
-
-- 板塊、資金流向、龍虎榜、基本面等仍使用 AKShare（東方財富）
-- Yahoo 免費無需 API Key；若遇 `429` 會自動重試並降級到 AKShare
-- 分鐘 K 線仍使用東財接口（Yahoo 日線為主）
-
-## 擴展
-
-- **添加新策略**: 在 `src/core/strategies/` 新建模塊，使用 `@register_strategy` 註冊（見 `registry.py`）
-- **自定義策略上傳**: 通過 `/api/strategies/upload` 上傳 .py 文件，繼承 `StrategyBase`
-- **添加通知渠道**: 修改 `src/core/alerts.py` 的 `dispatch()` 方法
-- **添加新股票**: 修改 `src/config.py` 的 `watchlist` 和 `alert_rules`
-- **自定義優化空間**: 修改 `src/core/optimize.py` 的 `PARAM_GRIDS` 和 `PARAM_RANGES`
-
-## 文檔
-
-| 文檔 | 說明 |
-|------|------|
-| [NEXT_PROMPT.md](NEXT_PROMPT.md) | 下一輪優化上下文（給 Agent / 協作者） |
-| [docs/runbooks/README.md](docs/runbooks/README.md) | 運維 SOP 總覽（決策樹、日常健檢、事故對照） |
-| [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) | 生產就緒路線圖（安全/效能/測試/監控對照與優先級） |
-| [docs/manual/README.md](docs/manual/README.md) | 說明書目錄（概覽、快速開始、架構、API、前端、部署、測試） |
-| [docs/manual/06-前端說明.md](docs/manual/06-前端說明.md) | Pro 工作站路由與模塊 |
-| [docs/manual/13-架構設計.md](docs/manual/13-架構設計.md) | 架構與設計決策 |
-| [docs/MCP.md](docs/MCP.md) | MCP Agent 接入 |
-
-## 前端（Pro 工作站 `/app`）
-
-深色量化工作台（`static/app.html` + `static/css/pro.css`），ECharts 圖表、Cmd+K 命令面板、統一設計系統（表單 / 膠囊 / 面板）。核心頁面通過 `module-loader.js` 懶載入 `*-pro.js`；預警已遷為獨立 Pro 頁。優化、Walk-Forward、熱力圖、數據中心仍以 `legacy-mount` 掛載片段，但改由 `analysis-tools-pro.js` / `data-pro.js` 按頁懶載對應腳本（不再進頁就拉取全部 legacy JS）。對外僅暴露 `/app` 一個工作台入口。
-
-### 🚀 前端性能優化
-
-新增 `static/js/data-stream.js` 完整數據流管理模塊，提供：
-
-| 模塊 | 功能 | 性能提升 |
-|------|------|----------|
-| **DataCache** | 四層 TTL 緩存 + LRU 淘汰 | 緩存命中率 ↑160% |
-| **RequestQueue** | 優先級調度 + 並發控制 (max 5) | 請求延遲 ↓47% |
-| **SmartPrefetch** | 智能預取 + 批量預取 | 首屏加載 ↓52% |
-| **RequestBatcher** | 防抖合併 + 唯一請求 | API 請求數 ↓60% |
-| **VirtualScroller** | 虛擬滾動渲染 | 長列表渲染 ↓97% |
-| **DataWorker** | Web Worker 異步處理 | 主線程阻塞 ↓80% |
-| **DataCompressor** | Delta 編碼 + 二進制序列化 | 傳輸體積 ↓60% |
-| **StreamMonitor** | 實時性能監控 | - |
-
-**使用示例：**
-```javascript
-// 初始化
-DataStream.init();
-
-// 預取數據
-await DataStream.prefetch('dashboard', () => fetch('/api/dashboard'), 9);
-
-// 虛擬滾動
-VirtualScroller.init('stockList', {
-  itemHeight: 48,
-  getTotalCount: () => stocks.length,
-  renderItem: (i) => createStockRow(stocks[i]),
-});
-
-// 性能報告
-console.log(DataStream.getPerformanceReport());
-```
-
-詳細文檔參見 [DATASTREAM_OPTIMIZATION_REPORT.md](DATASTREAM_OPTIMIZATION_REPORT.md)。
-
-| 側欄 | 模塊 | 功能摘要 |
-|------|------|----------|
-| 總覽 | `dashboard-pro.js` | 全球掛牌、KPI、多幣種資產結算（不含資金流圖表） |
-| **資金流** | `capitalflow-pro.js` | 市場資金流向、北向資金、板塊熱力（`GET /api/dashboard/market-charts`） |
-| 策略庫 | `strategy-catalog.js` | 分類、搜尋、方案/狀態篩選、策略卡片 |
-| 回測 | `backtest-pro.js` + `backtest-symbol-picker.js` | 標的選擇、進階參數、異步回測、導出 |
-| **對比** | `compare-pro.js` | 多策略（排行/散點/淨值 Top5）與多股票（區間收益）；PNG/CSV |
-| 任務中心 | `tasks-pro.js` | 佇列、統計、列表、詳情、批量操作 |
-| 資產庫 | `assets-pro.js` | 多幣種持倉與結算 |
-| 自選 / 掃描 / **預警** / 回測歷史 / 設定 / AI | `*-pro.js` | 預警含通知渠道與發送歷史 |
-| 優化 / WF / 熱力圖 / 數據 | `analysis-tools-pro.js` · `data-pro.js` | module-loader 入口 + 按頁懶載 legacy 片段 |
-| 組合 / 信號 / 報告 / 市場 / … | `legacy-mount` | 仍內嵌掛載（逐步遷至 `*-pro.js`） |
-
-**UI 約定**：全站隱藏滾動條、由 `.main` 單容器縱向滾動（見 `.cursor/rules/ui-no-scrollbar.mdc`）。
-
-WebSocket（`/ws`）在登錄後推送任務狀態；未登錄時不建立連線（避免 403 刷屏）。
-
-### 入口一覽
-
-| URL | 頁面 |
-|-----|------|
-| `/` | 落地頁 `home.html` |
-| `/app` | Pro 工作站 |
-| `/admin` | 管理後台 |
-
-## 部署
-
-### Render.com（推薦，免費）
-
-1. Fork 本倉庫到你的 GitHub
-2. 在 [Render](https://render.com) 註冊，連接 GitHub
-3. New → Blueprint → 選擇 fork 的倉庫
-4. Render 自動讀取 `render.yaml` 創建服務
-5. 部署完成後獲得 `https://xxx.onrender.com` 地址
-
-> 需要自動部署：在 GitHub Repo → Settings → Secrets 添加 `RENDER_SERVICE_ID` 和 `RENDER_API_KEY`
-
-### Docker 單容器
-
-```bash
-docker build -t stock-quant .
-docker run -p 8000:8000 \
-  -v "$(pwd)/data:/app/data" \
-  -v "$(pwd)/logs:/app/logs" \
-  -e SQ_DB_PATH=/app/data/stock.db \
-  -e SQ_CACHE_ENABLED=true \
-  -e SQ_REDIS_ENABLED=false \
-  stock-quant
-```
-
-### Docker Compose 服務說明
-
-| 服務 | 說明 | 默認 |
-|------|------|------|
-| `app` | FastAPI + 內建前端 | 啟動，端口 `8000` |
-| `redis` | 計算緩存、可選行情緩存 | 啟動，僅容器網絡內訪問 |
-| `nginx` | 反向代理 | 需 `--profile proxy`，端口 `80` |
-
-Compose 會將 `SQ_REDIS_URL` 指向 `redis` 服務，並掛載 `./data`、`./logs`。
-
-### 股票庫（按市值前 20000）
-
-從 **A 股 + 港股 + 美股** 實時行情拉取基本資料（代碼、名稱、市值、PE/PB 等），按總市值排序後入庫 `stock_universe` 表（默認前 20000，可配置 `SQ_STOCK_UNIVERSE_MAX_COUNT`）。
-
-```bash
-# CLI 同步（需可訪問東財/AKShare）
-python main.py stock-universe sync
+# A 股 + 港股 + 美股市值前 20,000 股票庫管理
+python main.py stock-universe sync --max 20000
 python main.py stock-universe stats
 python main.py stock-universe list --market a_share --limit 20
-
-# API（同步需登錄）
-# GET  /api/stock-universe/stats
-# GET  /api/stock-universe?market=a_share&limit=50&offset=0
-# POST /api/stock-universe/sync?max_count=20000
 ```
 
-說明：滬深 A 股上市約 5000+，要湊滿 20000 需依賴港股/美股數據；若外網失敗會降級為僅 A 股代碼表（無市值）。
+### 3. 策略回測、尋優、篩選與信號
 
-### 對外接口檢查
+```bash
+# 策略管理
+python main.py strategy list                 # 列出內建與用戶自定義策略
+python main.py strategy create my_alpha      # 生成自定義策略模板至 strategies/
+python main.py strategy leaderboard          # 查看策略排行榜
 
-Web 側欄 **接口檢查** Tab，或 API：
+# 單策略 / 全策略回測
+python main.py backtest 000001               # 預設 dual_ma 回測
+python main.py backtest 600519 macd          # 指定策略回測
+python main.py backtest 000001 all           # 全策略橫向回測對比
 
-- `GET /api/external/check/registry` — 數據源註冊表（無外網）
-- `GET /api/external/check` — 最近一次全量探測結果
-- `POST /api/external/check/run` — 立即探測（需登錄）
+# 參數優化、Walk-Forward 與熱力圖
+python main.py optimize 000001 dual_ma --method optuna --objective sharpe
+python main.py auto-optimize 600519          # 全自動多策略尋優
+python main.py walkforward 600519 dual_ma    # Walk-Forward 滾動樣本外驗證
+python main.py heatmap 000001 dual_ma        # 參數敏感度熱力圖
 
+# 選股篩選、信號、風險與報告導出
+python main.py screen                        # 多條件量化選股
+python main.py signals current 000001 600519 # 實時技術信號掃描
+python main.py risk 000001                   # 個股風險指標分析（VaR / CVaR / 波動率）
+python main.py monte-carlo 000001 dual_ma    # 蒙特卡羅路徑模擬
+python main.py rolling-metrics 000001 dual_ma
+python main.py report full 000001            # 生成分析報告（full / comparison / strategy）
+python main.py export 000001                 # 導出回測與交易數據
+```
 
-### MCP（全項目 Agent 接入）
+### 4. 投資組合模型、實時盯盤、排程與用戶管理
+
+```bash
+# 基礎與進階組合模型（支援 --alloc "dual_ma:000001,macd:600519,bollinger:000858"）
+python main.py portfolio                     # 基礎等權／預設重平衡組合
+python main.py dynamic-portfolio             # 滾動夏普動態調權
+python main.py risk-parity                   # 風險平價（Risk Parity）
+python main.py mvo                           # 均值-方差優化（Markowitz MVO）
+python main.py hrp                           # 層次風險平價（Hierarchical Risk Parity）
+python main.py black-litterman               # Black-Litterman 模型
+python main.py cvar                          # 條件風險價值（CVaR）最小化組合
+python main.py kelly                         # Kelly 公式最優倉位
+python main.py vol-target                    # 目標波動率動態調倉
+python main.py max-diversification           # 最大分散化比率組合
+python main.py anti-correlation              # 反相關性組合
+python main.py regime-switch                 # 市場狀態切換組合
+python main.py adaptive-regime               # 自適應市場狀態組合
+python main.py voting-portfolio              # 多策略投票組合
+python main.py momentum-of-momentum          # 策略動量再動量輪動
+python main.py multi-timeframe               # 多週期共振組合
+python main.py dynamic-rebalance             # 閾值觸發動態再平衡
+python main.py sector-limit                  # 行業暴露上限約束組合
+python main.py degradation                   # 策略衰退偵測與降權
+python main.py arbitrate                     # 多策略衝突信號仲裁
+
+# 實時盯盤與 APScheduler 定時任務
+python main.py monitor                       # 終端機實時行情盯盤與預警
+python main.py scheduler list                # 查看排程任務目錄與下次執行時間
+python main.py scheduler setup               # 按配置註冊預設排程套件
+python main.py scheduler run incremental_update
+
+# 用戶管理
+python main.py user list
+python main.py user create alice --role user
+python main.py user reset-password alice
+```
+
+---
+
+## 🌐 Web API 全景索引
+
+後端由 `src/api/app.py` 掛載 **31 個領域路由模組**（完整 Schema 可啟動服務後查閱 `/docs` 或 `/openapi.json`）：
+
+### 1. 健康檢查、運維 SOP 與可觀測性
+| 端點 | 方法 | 說明 |
+| :--- | :--- | :--- |
+| `/api/health` | `GET` | 快速健康檢查（DB 狀態、標的數、日 K 總量、運行時間，帶 10s 快取） |
+| `/api/health/sop` | `GET` | 輕量運維 SOP 健檢（供前端頂欄與輪詢探活，帶 30s 快取） |
+| `/api/health/detailed` | `GET` | 深度健康報告（DB 索引審計、數據管線指標、Redis、磁碟與記憶體） |
+| `/api/data-sources/health` | `GET` | 33 個註冊數據源評分、可用性與熔斷器（Circuit Breaker）即時狀態 |
+| `/api/external/check` | `GET` / `POST` | 對外數據接口註冊表快照與主動全量探測（`/run`） |
+| `/metrics` | `GET` | Prometheus 監控指標導出 |
+| `/api/config` · `/api/status` | `GET` | 系統公開配置與運行狀態摘要 |
+
+### 2. 異步任務中心、Pipeline / DAG 與緩存
+| 端點 | 方法 | 說明 |
+| :--- | :--- | :--- |
+| `/api/tasks` · `/api/tasks/queue` | `GET` | 任務列表、執行佇列快照與統計 |
+| `/api/tasks/{task_id}` | `GET` / `DELETE` | 單任務詳情（含結果／錯誤／日誌）與刪除 |
+| `/api/tasks/{task_id}/cancel` · `/retry` | `POST` | 取消執行中任務／重試失敗任務 |
+| `/api/tasks/pipeline` · `/api/tasks/dag` | `POST` | 建立串行任務管道（Pipeline）或有向無環圖（DAG）工作流 |
+| `/api/task-events` | `GET` | **SSE（Server-Sent Events）** 實時任務狀態串流推送 |
+| `/api/cache/stats` · `/api/cache/clear` | `GET` / `POST` | 查詢或清除計算結果緩存（LRU / Redis） |
+
+### 3. 全球掛牌、資產詳情、A 股與數據中心
+| 端點 | 方法 | 說明 |
+| :--- | :--- | :--- |
+| `/api/indices/charts` · `/catalog` | `GET` | 全球指數／港美 A 股／外匯／商品分組掛牌（支援 `scope=topbar\|dashboard\|all`） |
+| `/api/assets/{symbol}/detail` | `GET` | 跨市場資產詳情、歷史走勢與統計 |
+| `/api/dashboard/market-charts` | `GET` | 市場主力資金流、北向資金與板塊熱力圖聚合數據 |
+| `/api/stocks` · `/api/stocks/{code}/kline` | `GET` | 本地股票清單與日 K 線查詢（支援缺資料自動排隊補齊） |
+| `/api/stocks/download` · `/update` | `POST` | 提交歷史下載與增量更新任務 |
+| `/api/stocks/compare` | `POST` | 多標的區間收益率與相關性對比 |
+| `/api/stock-universe` · `/stats` · `/sync` | `GET` / `POST` | 三地市值前 20,000 股票池查詢與同步 |
+| `/api/data/minutes` · `/sectors` · `/fundamentals` | `GET` / `POST` | 分鐘 K 線、行業概念板塊、財報基本面（PE/PB/ROE）與龍虎榜 |
+
+### 4. 回測、參數尋優、因子、ML 與組合結算
+| 端點 | 方法 | 說明 |
+| :--- | :--- | :--- |
+| `/api/backtest` · `/advanced` · `/multi` | `POST` | 單策略回測、進階撮合回測（滑點/T+1/漲跌停/止損）、全策略並行對比 |
+| `/api/backtest/history` · `/compare` | `GET` | 回測歷史紀錄查詢與多筆結果對比 |
+| `/api/backtest/target-search` | `POST` | 目標收益／夏普導向自動策略與參數搜索 |
+| `/api/optimize` · `/api/auto-optimize` | `POST` | 網格搜索 / Optuna 貝葉斯優化（支援 `median`/`percentile`/`hyperband` 剪枝） |
+| `/api/walkforward` · `/api/heatmap` | `POST` | Walk-Forward 滾動驗證與雙參數敏感度熱力圖 |
+| `/api/portfolio` · `/api/portfolio/{method}` | `POST` | 等權、預設組合、有效前沿、風險平價、MVO、HRP、Black-Litterman、Kelly 等 |
+| `/api/portfolio/settlement/*` · `/api/allocation/*` | `GET` / `POST` | 多幣種（HKD/MOP/USD/CNY）持倉結算、即時匯率換算與右側配置欄同步 |
+| `/api/indicators/*` · `/api/factors/*` | `GET` / `POST` | 快速技術指標計算與多因子分析端點 |
+| `/api/ml-strategy/*` · `/api/stress/*` · `/api/paper/*` | `GET` / `POST` | 機器學習策略訓練／推論、極端行情壓力測試、模擬交易帳本 |
+
+### 5. 加密貨幣、AI 助手、認證計費與 WebSocket
+| 端點 | 方法 | 說明 |
+| :--- | :--- | :--- |
+| `/api/crypto/symbols` · `/realtime` · `/kline` | `GET` | 加密貨幣交易對、WS 優先實時報價與多週期 K 線 |
+| `/api/crypto/indicators` · `/microstructure` | `GET` | 30+ 加密技術指標、盤口買賣壓力與大單微結構分析 |
+| `/api/crypto/alerts` · `/ws/status` · `/ws/subscribe` | `GET` / `POST` | 加密動態訂閱與多維度告警管理 |
+| `/api/llm/status` · `/api/llm/chat` | `GET` / `POST` | AI 投研助手狀態與串流／工具調用對話 |
+| `/api/auth/*` · `/api/user/*` · `/api/billing/*` | `GET` / `POST` | JWT 註冊登入、個人自選與預警同步、訂閱方案與配額管理 |
+| `/api/admin/*` | `GET` / `POST` | 管理員用戶管理與功能／策略／任務全域開關控制 |
+| `ws://host/ws` | `WebSocket` | 實時行情快照、預警觸發與任務進度雙向推送 |
+
+---
+
+## 📈 內建策略與量化風險體系
+
+### 29 個引擎內建策略（`src/core/strategies/`）
+
+所有策略透過 `@register_strategy` 模組化註冊，亦可於 `strategies/` 目錄放置繼承 `StrategyBase` 的自定義 `.py` 策略（啟動時自動通過 AST 安全審計並載入）：
+
+| 類別 | 內建策略代號 |
+| :--- | :--- |
+| **趨勢跟蹤（13）** | `dual_ma`（雙均線）、`ema_cross`（指數均線）、`triple_ma`（三均線）、`pullback_ma`（均線回踩）、`macd`、`turtle`（海龜交易）、`breakout`（N 日突破）、`donchian`（唐奇安通道）、`supertrend`、`adx_trend`、`parabolic_sar`、`atr_trail`（ATR 移動止損）、`momentum`（ROC 動量） |
+| **均值回歸（4）** | `bollinger`（布林帶）、`bollinger_squeeze`（布林收窄突破）、`mean_reversion`（Z-Score 回歸）、`envelope`（均線包絡線） |
+| **振盪指標（5）** | `rsi`、`kdj`、`cci`、`williams_r`（威廉指標）、`macd_rsi`（雙重確認） |
+| **量價共振（4）** | `volume_price`（量價齊升）、`ema_volume`（均線放量）、`vwap`（成交量加權均價）、`obv`（能量潮） |
+| **日內／網格／複合（3）** | `dual_thrust`、`grid`（等比／等差網格）、`composite`（多策略投票合成） |
+
+### 核心風險與績效指標
+
+每次回測與組合評估自動計算完整風險報酬指標：
+- **收益與效率**：總收益率、年化收益率（CAGR）、Sharpe Ratio、Sortino Ratio、Calmar Ratio、Information Ratio
+- **尾部與回撤風險**：最大回撤（Max Drawdown）、回撤恢復天數、年化波動率、**VaR (95%)**、**CVaR / Expected Shortfall (95%)**
+- **交易與基準歸因**：勝率、月勝率、盈虧比、總交易次數、相對基準 **Alpha**、**Beta** 與跟蹤誤差（Tracking Error）
+
+---
+
+## 🗄️ 數據來源與統一爬取管線
+
+系統遵循 **「本地優先 + 緩衝防抖 + 多源熔斷降級」** 原則（詳見 `src/core/market_fetch.py` 與 `src/core/data_pipeline.py`）：
+
+| 資產類別 | 優先級與主數據源 | 自動降級備選源 |
+| :--- | :--- | :--- |
+| **全球指數 / 港美股 / ETF** | Interactive Brokers (選配) → TradingView → 本地 SQLite 緩衝 → **Yahoo Finance** | 東方財富全球接口、新浪全球、Twelve Data |
+| **A 股日 K / 實時行情** | 本地 SQLite 緩衝 → **Yahoo Finance**（`.SS` / `.SZ`） | 東方財富（AKShare / HTTP 直連）、新浪、騰訊、網易 |
+| **A 股分鐘線 / 財報 / 資金流** | **東方財富（AKShare）**（分時、北向資金、板塊、龍虎榜、PE/PB/ROE 財報鏈） | 本地快照快取降級 |
+| **加密貨幣** | **Binance WebSocket 實時串流** → Binance REST | CoinGecko、CoinCap、Twelve Data |
+| **外匯匯率（多幣種結算）** | Frankfurter / Yahoo Finance（`USDCNH=X` 等） | 新浪外匯、內建基準匯率兜底 |
+
+- **防重複爬取緩衝**：同一標的在 `SQ_DATA_FETCH_BUFFER_HOURS`（預設 12 小時）內命中本地庫即直接返回；缺資料時可經任務中心統一排隊補齊（`SQ_KLINE_PREFETCH_VIA_TASKS=true`），避免高併發請求重複打爆外網。
+- **SQLite WAL 批量寫入佇列**：啟用 `db-writer` 背景執行緒合併批量寫入與延遲快取刷新（`flush_deferred_data_cache_clear`），大幅降低 SQLite 鎖競爭。
+
+---
+
+## 📂 專案結構
+
+```text
+stock-quant/
+├── main.py                      # 統一 CLI 與 Web 服務極速入口
+├── celery_worker.py             # 可選 Celery 分散式任務 Worker 入口
+├── Dockerfile / docker-compose.yml / nginx.conf / render.yaml
+├── alembic.ini / migrations/    # 資料庫遷移腳本（支援 SQLite / PostgreSQL）
+├── requirements.txt             # 核心依賴（另有 -dev.txt / -mcp.txt / -ib.txt）
+├── strategies/                  # 用戶自定義策略目錄（自動安全掃描載入）
+├── src/
+│   ├── config.py                # Pydantic 全局配置中心（SQ_ 環境變數映射）
+│   ├── cli/                     # 按需懶加載 CLI 解析器（parser.py / run.py / commands/）
+│   ├── api/
+│   │   ├── app.py               # FastAPI 應用生命週期、安全/限流/GZip 中間件
+│   │   ├── ws.py / sse.py / ndjson.py  # WebSocket、SSE 與 NDJSON 串流支援
+│   │   └── routers/             # 31 個領域 API 路由模組
+│   ├── core/
+│   │   ├── database/            # Schema v11、連接池、遷移與種子數據（seed.py）
+│   │   ├── strategies/          # 29 個內建策略註冊表與實作
+│   │   ├── indicators/          # NumPy / Numba JIT 快速技術指標核心
+│   │   ├── crypto/              # 加密貨幣 WS 串流、微結構分析與告警子系統
+│   │   ├── backtest.py / optimize.py / portfolio.py / walkforward.py
+│   │   ├── market_fetch.py / data_pipeline.py / data_sources.py
+│   │   ├── task_manager.py      # 異步任務池、Pipeline/DAG、看門狗自癒
+│   │   └── auth.py / entitlements.py / admin_controls.py
+│   ├── engine/                  # 向量化與事件驅動回測輔助引擎
+│   ├── integrations/            # LLM 智能助手（llm/）、MCP Server（mcp/）、Sentry
+│   ├── marketplace/             # 策略目錄與市集擴展
+│   ├── models/                  # 用戶與領域資料模型
+│   ├── monitoring/              # OpenTelemetry 與監控探針
+│   └── utils/                   # 日誌、Prometheus 指標與通用工具
+├── static/
+│   ├── app.html                 # StockQ Pro v4.0 工作台主頁（/app）
+│   ├── home.html                # 產品落地頁（/）
+│   ├── admin.html               # 管理後台（/admin）
+│   ├── css/pro.css              # Pro 設計系統與響應式佈局
+│   └── js/
+│       ├── data-stream.js       # 前端四層快取、優先級佇列與虛擬滾動引擎
+│       ├── api.js               # API 客戶端（Token、任務輪詢、錯誤處理）
+│       └── pro/                 # Pro 核心框架（app.js、module-loader.js、modules/、esm/、ui/）
+├── tests/                       # 106 個自動化測試模組（單元、API、認證、穩定性、Playwright UI）
+└── docs/                        # 完整說明書（manual/）、運維 Runbooks 與架構文檔
+```
+
+---
+
+## ⚙️ 環境變數與安全配置
+
+複製 `.env.example` 為 `.env` 即可自定義配置（所有欄位皆以 `SQ_` 為前綴）：
+
+| 環境變數 | 說明 | 本機開發預設 | 私有生產建議 |
+| :--- | :--- | :--- | :--- |
+| `SQ_WEB_PORT` | Web 服務監聽端口 | `8000` | `8000`（前置 Nginx/TLS） |
+| `SQ_WEB_WORKERS` | Uvicorn Worker 數（Windows/無 Redis 未顯式指定時自動單進程） | 自動 `1` | `2~4`（需啟用 Redis） |
+| `SQ_REQUIRE_AUTH` | 是否強制要求 JWT 登入（`0`=本地免登入直連，`1`=強制認證） | `0`（免登入） | **`1`（必設）** |
+| `SQ_WS_AUTH_REQUIRED` | WebSocket `/ws` 是否強制校驗 Token | 免登入時 `false` | **`true`** |
+| `SQ_JWT_SECRET` | JWT 簽名密鑰（未設時本地持久化於 `data/.jwt_secret`） | 自動生成 | **必設 ≥32 字元強隨機值** |
+| `SQ_CORS_ORIGINS` | 允許跨域的前端網域（逗號分隔，勿用 `*`） | `localhost` | **實際前端 HTTPS 網域** |
+| `SQ_DEMO_MODE` | 公開演示模式（GET 開放、寫入受限、自動填充示範股） | `false` | `false`（演示站設 `true`） |
+| `SQ_DATABASE_URL` | 留空使用本地 SQLite（`data/stock.db`）；填寫則切換 PostgreSQL | `""` (SQLite) | PostgreSQL URL 或持久化卷 |
+| `SQ_REDIS_ENABLED` | 啟用 Redis 跨進程快取與限流器 | `false` | **`true`** |
+| `SQ_OPTUNA_PRUNER` | Optuna 早停剪枝器（`none` / `median` / `percentile` / `hyperband`） | `none` | `median` 或 `hyperband` |
+| `SQ_LLM_API_KEY` | AI 投研助手 API Key（支援 OpenAI 兼容端點 `SQ_LLM_API_BASE`） | `""` | 按需配置（勿提交入庫） |
+
+**私有生產環境啟動範例：**
+
+```bash
+export SQ_REQUIRE_AUTH=1
+export SQ_DEMO_MODE=false
+export SQ_WS_AUTH_REQUIRED=true
+export SQ_JWT_SECRET=$(openssl rand -hex 32)
+export SQ_CORS_ORIGINS=https://quant.your-domain.com
+python main.py serve
+```
+
+---
+
+## 🔌 MCP Server（AI Agent 接入）
+
+本專案內建 MCP Server，可讓支援 Model Context Protocol 的 AI 助手直接查詢健康狀態、數據源、策略清單並執行量化任務：
 
 ```bash
 pip install -r requirements-mcp.txt
 python -m src.integrations.mcp.server
 ```
 
-- 文檔：[docs/MCP.md](docs/MCP.md)
-- 核心 tools：`sq_health`、`sq_list_strategies`、`sq_data_sources` 等
+詳細設定與可用 Tools（`sq_health`、`sq_list_strategies`、`sq_data_sources` 等）請參閱 [docs/MCP.md](docs/MCP.md)。
 
-### 測試
+---
+
+## 🧪 測試與品質驗證
+
+專案包含 **106 個測試檔案**，涵蓋單元測試、API 煙霧測試、認證與寫入保護、多幣種帳本、數據管線與 Playwright 瀏覽器互動測試：
 
 ```bash
-# CI 與日常開發（推薦）
+# 1. 日常開發與 CI 全量測試（pytest 環境自動啟用標準認證檢查）
 SQ_DEMO_MODE=true pytest tests/ -q
-# 當前約 640 用例（59 個 test_*.py）
 
-# 手動全量 API 煙霧（需本機已啟動服務並設置 SQ_DEMO_ADMIN_PASSWORD）
-./test_all.sh
-```
+# 2. 認證與寫入保護專項測試
+pytest tests/test_auth_flow.py tests/test_auth_write_protection.py -q
 
-| 類型 | 代表文件 |
-|------|----------|
-| 煙霧 / API | `test_smoke_api.py`, `test_api.py` |
-| 認證 | `test_auth_flow.py`, `test_auth_write_protection.py` |
-| 回測 / 策略 | `test_backtest.py`, `test_strategies.py` |
-| 組合 / 資產 | `test_portfolio.py`, `test_portfolio_ledger.py`, `test_portfolio_currency.py` |
-| 數據 / 儀表盤 | `test_dashboard_market.py`, `test_capital_flow_aggregate.py`, `test_data_center_api.py` |
-| UI | `test_ui_playwright_smoke.py`, `test_static_onclick.py` |
-| 穩定性 | `test_stability_*.py` |
+# 3. 程式碼風格與靜態檢查
+ruff check src/core/
+flake8 src/ tests/ strategies/ --max-line-length=120 --ignore=E501,W503,E203
 
-`tests/test_smoke_api.py` 覆蓋核心 GET；`test_auth_write_protection.py` 驗證演示模式寫入保護。
-
-可選瀏覽器煙霧（需本機已 `python main.py serve`）：
-
-```bash
+# 4. Playwright 前端 UI 煙霧測試（需先啟動 python main.py serve）
 pip install -r requirements-dev.txt
 playwright install chromium
 pytest tests/test_ui_playwright_smoke.py -v
 ```
 
-### 生產部署必改配置
+---
 
-部署到雲端時，以下配置項**必須修改**，否則存在安全風險：
+## 📚 文檔導航
 
-| 環境變量 | 說明 | 演示 (Render) | 私有生產 |
-|----------|------|---------------|----------|
-| `SQ_DEMO_MODE` | 演示：GET 讀開放、寫需登錄 | `true` | **`false`** |
-| `SQ_CORS_ORIGINS` | 允許的前端域名（不要用 `*`） | 實際域名 | 實際域名 |
-| `SQ_JWT_SECRET` | JWT 簽名密鑰（至少 32 字符） | 建議設置 | **必設** |
-| `SQ_WS_AUTH_REQUIRED` | WebSocket 強制認證 | 可 `false` | **`true`** |
-| `SQ_DEMO_ADMIN_PASSWORD` | 管理員密碼 | **必設強密碼** | 登入後改密碼 |
-| `SQ_REDIS_PASSWORD` | Docker Redis 密碼 | 與 `SQ_REDIS_URL` 一致 | 同左 |
-| `SQ_CACHE_ENABLED` | 計算結果緩存 | `true` | `true` |
-
-啟動時若為「公開演示模式」（`SQ_DEMO_MODE=true` 且 CORS 含公網域名），日誌會輸出安全警告。
-
-```bash
-# 示例：私有生產環境啟動
-export SQ_DEMO_MODE=false
-export SQ_CORS_ORIGINS=https://your-domain.com
-export SQ_JWT_SECRET=$(openssl rand -hex 32)
-export SQ_WS_AUTH_REQUIRED=true
-python main.py serve
-```
-
-### Render 冷啟動說明與保活方案
-
-Render 免費版在 15 分鐘無請求後會休眠，首次訪問需等待約 30 秒冷啟動。
-
-**推薦保活方案（UptimeRobot）：**
-
-1. 註冊 [UptimeRobot](https://uptimerobot.com/) 免費賬戶
-2. 添加新的 HTTP Monitor：
-   - **Friendly Name**: `stock-quant keepalive`
-   - **URL to monitor**: `https://stock-quant.onrender.com/api/health`
-   - **Monitoring Interval**: 5 minutes (免費版最短間隔)
-3. 保存後系統會每 5 分鐘自動發送請求，防止服務休眠
-
-**注意事項：**
-- UptimeRobot 免費版提供 50 個 monitors，足夠使用
-- 此方法僅適合回測演示，實時盯盤建議使用付費服務或自建服務器
-- 生產環境建議使用 Docker Compose 部署到 VPS 或本地服務器
-
-**替代方案：**
-- GitHub Actions 定時任務（每 10 分鐘 curl 一次）
-- 手機快捷指令/自動化定時訪問
-- 購買 Render 付費計劃（$7/月起，無冷啟動）
+| 文檔路徑 | 內容說明 |
+| :--- | :--- |
+| [docs/manual/README.md](docs/manual/README.md) | **完整項目說明書目錄（01–15 章）**：概覽、快速開始、API 參考、策略系統、前端架構、資料庫設計、部署與測試 |
+| [docs/manual/06-前端說明.md](docs/manual/06-前端說明.md) | StockQ Pro 工作台路由、模組懶載入與 UI 組件規範 |
+| [docs/manual/13-架構設計.md](docs/manual/13-架構設計.md) | 核心架構設計決策與資料流向圖 |
+| [docs/manual/15-文件索引.md](docs/manual/15-文件索引.md) | 全倉庫模組與檔案職責索引 |
+| [docs/CRYPTO_WS.md](docs/CRYPTO_WS.md) | 加密貨幣 WebSocket 實時串流、微結構分析與告警架構說明 |
+| [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) | 生產就緒檢查清單（安全、效能、測試、監控優先級對照） |
+| [docs/DEPLOY_PERFORMANCE.md](docs/DEPLOY_PERFORMANCE.md) | 部署性能調優指南（快取、Worker、SQLite WAL / PostgreSQL） |
+| [docs/TELEMETRY_SETUP.md](docs/TELEMETRY_SETUP.md) | Prometheus / Grafana（[grafana-dashboard.json](docs/grafana-dashboard.json)）/ OpenTelemetry 設定 |
+| [docs/runbooks/README.md](docs/runbooks/README.md) | 運維 SOP Runbooks（日常健檢決策樹、數據管線排障、Uptime Kuma 監控） |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 常見問題與故障排除指南 |
+| [docs/MCP.md](docs/MCP.md) | MCP Server 部署與 Agent 工具接入說明 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 貢獻指南、策略開發檢查清單與提交規範 |
