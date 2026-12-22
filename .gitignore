@@ -42,6 +42,9 @@ data/*.db-wal
 data/*.db-shm
 data/runtime_admin_controls.json
 data/runtime_task_capacity.json
+data/wealth_dashboard.html
+data/wealth_portfolio.json
+data/wealth_history.jsonl
 .qwen/
 
 # Editors

@@ -330,13 +330,16 @@ async def security_headers_middleware(request: Request, call_next):
     # script-src 去掉 fonts.googleapis.com（僅 style 需要）
     # connect-src 收緊為僅自身 + WebSocket（前端不直接調用外部 API）
     if not response.headers.get("Content-Security-Policy"):
+        is_wealth = (request.url.path or "").startswith("/wealth")
+        script_extra = " https://www.gstatic.com" if is_wealth else ""
+        connect_extra = " https://api.binance.com" if is_wealth else ""
         csp = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; "
+            f"script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net{script_extra}; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "img-src 'self' data: https: blob:; "
             "font-src 'self' https://fonts.gstatic.com data:; "
-            "connect-src 'self' ws: wss:; "
+            f"connect-src 'self' ws: wss:{connect_extra}; "
             "frame-src 'self' https://www.tradingview.com https://s.tradingview.com; "
             "frame-ancestors 'self'; "
             "base-uri 'self'; "
@@ -477,9 +480,13 @@ _RATE_LIMIT_SKIP_PREFIX = (
     "/api/health",
     "/api/status",
     "/api/tasks",
+    "/api/live/",
+    "/api/sq/",
+    "/api/export/stock-quant-allocation",
     "/api/stock-logo/",
     "/api/iconfont/",
     "/static",
+    "/wealth",
     "/ws",
 )
 if settings.demo_mode or settings.debug:
@@ -546,6 +553,10 @@ AUTH_WHITELIST_PREFIX = (
     "/api/alerts",
     "/api/watchlist",
     "/api/llm/status",
+    "/api/live/",
+    "/api/sq/",
+    "/api/export/stock-quant-allocation",
+    "/wealth",
     "/docs",
     "/openapi.json",
     "/redoc",
@@ -666,6 +677,10 @@ app.include_router(paper_router)
 app.include_router(data_ops_router)
 app.include_router(strategies_router)
 app.include_router(static_pages_router)
+
+from src.api.routers.wealth_live import router as wealth_live_router
+
+app.include_router(wealth_live_router)
 
 # 靜態文件掛載（必須在路由之後）
 _static_dir = Path(__file__).parent.parent.parent / "static"
